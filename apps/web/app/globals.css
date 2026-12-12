@@ -56,6 +56,10 @@ main.wrap { padding:34px 0 48px; }
 h1 { font-size:32px; font-weight:500; line-height:1.18; letter-spacing:-.045em; }
 .heading p { margin-top:7px; color:var(--ink-2); font-size:15px; }
 .heading strong { color:var(--ink); font-weight:500; }
+.heading .purpose, .finder p { max-width:63ch; line-height:1.55; color:var(--ink-2); margin:10px 0; }
+.finder .help { color:var(--blue); margin-bottom:16px; }
+.start { display:flex; flex-direction:column; align-items:flex-end; gap:8px; flex-shrink:0; }
+h1:focus { outline:none; }
 .network ul { display:flex; flex-wrap:wrap; gap:6px 22px; color:var(--ink-2); margin-bottom:8px; }
 .network strong { font-weight:500; color:var(--ink); }
 .sync { gap:4px; color:var(--ink-3); font-size:12px; white-space:nowrap; }
@@ -156,8 +160,9 @@ dialog .help, dialog .secondary { padding:6px 0; font-weight:500; }
 .model-title p, .preservation p { margin:3px 0 0; font-size:13px; }
 .preservation { margin:22px 0 0; gap:12px; border-block:1px solid var(--rule); padding-block:18px; flex-wrap:wrap; }
 .preservation strong { font-size:16px; letter-spacing:-.02em; }
-dialog .action { background:var(--blue); color:white; font-weight:500; border-radius:9px; padding:10px 15px; justify-content:center; margin-top:20px; }
-dialog .action:hover:enabled { background:#124f9f; color:white; }
+.action { background:var(--blue); color:white; font-weight:500; border-radius:9px; padding:10px 15px; justify-content:center; }
+dialog .action { margin-top:20px; }
+.action:hover:enabled { background:#124f9f; color:white; }
 .preservation .action { margin:0 0 0 auto; }
 #files { margin-bottom:0; scroll-margin-top:14px; }
 #files span { color:var(--ink-3); font-weight:400; margin-left:4px; font-size:14px; }
@@ -221,7 +226,7 @@ dialog code { font-size:12px; line-height:1.65; white-space:pre-wrap; user-selec
   .heading { position:relative; display:block; margin-bottom:18px; }
   h1 { font-size:26px; }
   .heading p { font-size:14px; }
-  .sync { position:absolute; right:0; top:0; }
+  .start { margin-top:16px; flex-direction:row; align-items:center; justify-content:space-between; flex-wrap:wrap; }
   .sync time { font-size:11px; }
   .tools { align-items:stretch; flex-direction:column; gap:0; }
   .search { width:100%; font-size:16px; }

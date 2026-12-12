@@ -164,6 +164,9 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
           await text("Loading models...");
         } finally { await lock.query("ROLLBACK"); lock.release(); }
         await page.getByText("No models yet").waitFor();
+        await button("Find a model to back up").click();
+        await button("Browse all models").click();
+        await page.getByText("No models yet").waitFor();
         t.diagnostic("Loaded empty registry");
         await pg.pool.query("REVOKE SELECT ON models FROM weight_index_app");
         await page.getByRole("button",{name:/Refresh registry/}).click();
@@ -322,7 +325,26 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
         await text("Page 2");
         assert.ok(await dialog.locator("#files").evaluate(el => el===document.activeElement));
         assert.equal(await dialog.locator("li").count(),2);
+        await button("Find another model to back up").click();
+        await button("Shared, Example/Shared").waitFor();
+        assert.equal(await button("Unpublished, Lab/Unpublished").count(),0);
+        assert.equal(await button("Restricted, Example/Restricted").count(),0);
+        const space = page.getByLabel(/Free space/);
+        await space.fill("1e5");
+        await text("Enter a whole number from 1 to 9,007,199 GB.");
+        assert.equal(await page.locator("tbody tr").count(),0);
+        await space.fill("1");
+        await page.setViewportSize({width:320,height:800});
+        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+        await capture("finder-320");
+        await button("Shared, Example/Shared").click();
+        await button("Verify a copy").click();
+        await button("Copy repository").click();
+        assert.equal(await page.evaluate(() => navigator.clipboard.readText()),"Example/Shared");
+        await page.evaluate(() => navigator.clipboard.writeText("untouched"));
+        await page.setViewportSize({width:1280,height:720});
         await button("Close").click();
+        await button("← Back to all models").click();
         await search.fill("bad input");
         await text("Use a publisher or model ID without spaces.");
         await search.fill("notfound");

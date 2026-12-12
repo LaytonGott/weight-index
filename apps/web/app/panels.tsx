@@ -193,7 +193,7 @@ function Revision({ pin }: { pin: Model }) {
   </details>;
 }
 
-export function Details({ pin }: { pin: Model }) {
+export function Details({ pin, find }: { pin: Model, find: () => void }) {
   const [view, setView] = useState<"overview" | "verify" | "setup">("overview");
   const heading = useRef<HTMLHeadingElement>(null);
   const origin = registryOrigin();
@@ -226,7 +226,8 @@ export function Details({ pin }: { pin: Model }) {
       </div>
       {pin.files_missing_sha256 > 0 ? <>
         <p>Waiting for {pin.files_missing_sha256} trusted {pin.files_missing_sha256 === 1 ? "checksum" : "checksums"}.</p>
-        <p>Verification can start once every file has a trusted SHA-256.</p>
+        <p>We can’t verify your copy until we have a checksum for every file. There’s nothing to fix on your end.</p>
+        <button className="help" onClick={find}>Find another model to back up<ArrowRight size={15}/></button>
       </> : !origin && <p>Use HTTPS for CLI instructions.</p>}
       <h3 id="files" tabIndex={-1}>Files <span>({pin.file_count})</span></h3>
       <p className="hint">Select a file to view or copy its SHA-256.</p>
@@ -236,10 +237,11 @@ export function Details({ pin }: { pin: Model }) {
     </div>
     {view === "verify" && origin && <>
       <h3>Verify a local copy</h3>
-      <p>Check the publisher terms and obtain the exact revision independently. Put {pin.file_count === 1 ? "the file" : "all " + pin.file_count + " files"} in a dedicated, read-only folder.</p>
-      <button className="help" onClick={() => navigate("setup")}>First time? Set up a node<ArrowRight size={15}/></button>
+      <p>Find this repository on Hugging Face and check the publisher’s terms. Save {pin.file_count === 1 ? "the file" : "all " + pin.file_count + " files"} from the commit below in a dedicated, read-only folder.</p>
+      <CopyValue text={pin.repo} label="repository"/>
       <h4>Match this Hugging Face commit</h4>
       <CopyValue text={pin.hf_commit_sha} label="commit"/>
+      <button className="help" onClick={() => navigate("setup")}>First time? Set up a node<ArrowRight size={15}/></button>
       <h4>Run from the weight-index repository</h4>
       <p>Use your registered key. Replace <code>./model</code> with your folder path. Keep the key outside that folder.</p>
       <CopyValue text={"cargo run --locked -- verify --registry " + origin + " --snapshot " + pin.id + " --root ./model"}/>

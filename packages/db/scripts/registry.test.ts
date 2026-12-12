@@ -203,7 +203,7 @@ test("only official publisher candidates, no adapters or quantized repacks",()=>
 
 test("GGUF VRAM groups shards, excludes importance matrices and keeps gated builds private",()=>{
  const repo="lab/model-abliterated-GGUF";
- const siblings=["q4-00001-of-00002.gguf","q4-00002-of-00002.gguf","imatrix.gguf"].map(rfilename=>({...weights,rfilename}));
+ const siblings=["q4-00001-of-00002.gguf","q4-00002-of-00002.gguf","imatrix.gguf","MTP/dflash-model.gguf","mtp-model.gguf"].map(rfilename=>({...weights,rfilename}));
  const {model}=parseRevision({...entry,repo},{...payload,id:repo,siblings,gated:"manual"});
  assert.equal(model.format,"gguf");
  assert.equal(model.variantType,"uncensored");

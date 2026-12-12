@@ -76,7 +76,7 @@ export function parseRevision(entry: typeof seeds[number], payload: unknown) {
     && (data.gated === undefined || data.gated === false);
   const [publisher, displayName] = data.id.split("/");
   if (!publisher || !displayName) throw new Error("Invalid repository");
-  const gguf=files.filter(f=>/\.gguf$/i.test(f.path)&& !/mmproj|imatrix/i.test(f.path));
+  const gguf=files.filter(f=>/\.gguf$/i.test(f.path)&& !/mmproj|imatrix|(^|\/)(mtp|dflash|draft|projector)[-_/]/i.test(f.path));
   const format:Model["format"]=gguf.length?"gguf":/exl2/i.test(displayName)?"exl2":/fp8/i.test(displayName)?"fp8":"safetensors";
   const variantType:Model["variantType"]=/abliter|uncensored|unfiltered/i.test(displayName)?"uncensored":
     format!=="safetensors"?"quant":/instruct|chat|[-_]it\b/i.test(displayName)?"instruct":"base";

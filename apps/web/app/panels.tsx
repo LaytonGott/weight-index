@@ -171,8 +171,8 @@ function QuantFiles({pin,command}:{pin:Model,command:string}){
   const [choice,setChoice]=useState("");
   const page=useRead("/api/manifest?snapshot_id="+pin.id+"&limit=100"+(cursor?"&cursor="+cursor:""),manifest,0)?.data;
   if(!page || page.snapshot_id!==pin.id || page.hf_repo_id!==pin.repo || page.hf_commit_sha!==pin.hf_commit_sha)return <p>See individual downloads in Files.</p>;
-  const files=page.files.filter(f=>f.sha256 && /\.gguf$/i.test(f.path)).sort((a,b)=>a.path.localeCompare(b.path));
-  const file=files.find(f=>f.path===choice)??files.find(f=>/q4_k_m/i.test(f.path))??files[0];
+  const files=page.files.filter(f=>f.sha256 && /\.gguf$/i.test(f.path) && !/mmproj|imatrix|(^|\/)(mtp|dflash|draft|projector)[-_/]/i.test(f.path)).sort((a,b)=>a.path.localeCompare(b.path));
+  const file=files.find(f=>f.path===choice)??files.find(f=>/q4_k_m/i.test(f.path)&&!/-\d+-of-\d+/i.test(f.path))??files[0];
   return <>
     {file && <>
       <select className="quant" aria-label="GGUF file" value={file.path} onChange={e=>setChoice(e.target.value)}>

@@ -8,7 +8,7 @@ import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { promisify } from "node:util";
 import { drizzle } from "drizzle-orm/node-postgres";
-import { Pool } from "pg";
+import type { Pool } from "pg";
 import vector from "../../../fixtures/bep52.json";
 import { buildBank } from "./bank";
 import { parseRevision, saveRevision } from "./huggingface";
@@ -16,7 +16,7 @@ import { restoreDrill } from "./rehearsal-restore";
 import { profileSigner } from "./profile-fixture";
 import { measurePlans, proofHistory } from "./rehearsal-history";
 import { publishSwarm, revokeSwarm } from "./swarm";
-import { testPostgres } from "./test-postgres";
+import { testPool, testPostgres } from "./test-postgres";
 
 const run=promisify(execFile);
 const repo="fixture/boundary";
@@ -31,8 +31,8 @@ async function runtimeRoles(url:string,owner:Pool) {
   offline.username="test_offline";
   offline.password=secret;
   offline.searchParams.set("options","-c role=weight_index_verifier");
-  const verifier=new Pool({connectionString:offline.href,max:1});
-  const web=new Pool({connectionString:url,max:1});
+  const verifier=testPool({connectionString:offline.href,max:1});
+  const web=testPool({connectionString:url,max:1});
   try {
     for(const [pool,role,other] of [[web,"weight_index_app","weight_index_verifier"],
       [verifier,"weight_index_verifier","weight_index_app"]] as const) {
@@ -49,9 +49,9 @@ async function runtimeRoles(url:string,owner:Pool) {
     await assert.rejects(verifier.query("SELECT * FROM nodes"),{code:"42501"});
     return {verifier,secret};
   } catch(error) {
-    await verifier.end();
+    await verifier.shutdown();
     throw error;
-  } finally { await web.end(); }
+  } finally { await web.shutdown(); }
 }
 
 test("production bundle, compiled CLI, offline verifier and 100k-proof upgrade", {timeout:300000},async t=>{
@@ -229,7 +229,7 @@ test("production bundle, compiled CLI, offline verifier and 100k-proof upgrade",
       if(server.exitCode===null && server.signalCode===null) await once(server,"exit");
     } finally {
       clearTimeout(timer);
-      await verifier.end();
+      await verifier.shutdown();
     }
     assert.equal(stuck,false,"Loopback server failed to stop");
     for (const value of forbidden)

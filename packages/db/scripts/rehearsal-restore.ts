@@ -2,9 +2,8 @@ import assert from "node:assert/strict";
 import { copyFile, cp, mkdir, readdir, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import EmbeddedPostgres from "embedded-postgres";
-import { Pool } from "pg";
 import { checkWebRole } from "../api";
-import { freePort, type testPostgres } from "./test-postgres";
+import { freePort, testPool, type testPostgres } from "./test-postgres";
 
 // Disposable cluster only. A physical backup precedes two revocations.
 // Replay must include both changes and exclude the later capacity update.
@@ -46,7 +45,7 @@ export async function restoreDrill(source:Awaited<ReturnType<typeof testPostgres
     onLog:()=>{},onError:()=>{}});
   await restored.start().catch(()=>{throw new Error("Point-in-time recovery failed");});
   url.port=String(port);
-  const web=new Pool({connectionString:url.href,onConnect:checkWebRole,connectionTimeoutMillis:5000});
+  const web=testPool({connectionString:url.href,onConnect:checkWebRole,connectionTimeoutMillis:5000});
   try {
     const {rows}=await web.query(`SELECT pg_is_in_recovery() AS recovering,status,
       capacity_bytes::text AS capacity,
@@ -57,7 +56,7 @@ export async function restoreDrill(source:Awaited<ReturnType<typeof testPostgres
     const proof=await web.query("SELECT lock_challenge($1,$2) AS outcome",[spent.key,spent.id]);
     assert.deepEqual(proof.rows,[{outcome:{error:"already_answered"}}]);
   } finally {
-    await web.end();
+    await web.shutdown();
     await restored.stop();
   }
 }

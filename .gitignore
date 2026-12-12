@@ -8,3 +8,4 @@ target/
 *.log
 *.key
 .next-cache/
+.vercel/

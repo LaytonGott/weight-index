@@ -7,7 +7,7 @@ import type { TestContext } from "node:test";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import EmbeddedPostgres from "embedded-postgres";
-import { Pool } from "pg";
+import { Pool, type PoolConfig } from "pg";
 import journal from "../migrations/meta/_journal.json";
 
 export async function freePort() {
@@ -21,6 +21,24 @@ export async function freePort() {
         else resolve(address.port);
       });
     });
+  });
+}
+
+// pg-pool can resolve end() while idle sockets are still closing. Wait for
+// the clients' end events before sending SIGINT to the temporary server.
+export function testPool(config: PoolConfig) {
+  const pool = new Pool(config);
+  const closing = new Set<Promise<void>>();
+  pool.on("connect", client => {
+    const ended = new Promise<void>(resolve => client.once("end", resolve));
+    closing.add(ended);
+    void ended.then(() => closing.delete(ended));
+  });
+  return Object.assign(pool, {
+    async shutdown() {
+      await pool.end();
+      await Promise.all(closing);
+    },
   });
 }
 
@@ -40,14 +58,14 @@ export async function testPostgres(t: TestContext, seedBeforeClockMigration?: (p
   const port = await freePort();
   const cluster = new EmbeddedPostgres({ ...clusterOptions, port });
   await cluster.start();
-  const pool = new Pool({ host: "127.0.0.1", port, user: "postgres", password,
+  const pool = testPool({ host: "127.0.0.1", port, user: "postgres", password,
     database: "postgres", max: 8, connectionTimeoutMillis: 5000 });
   const login = randomBytes(32).toString("hex");
-  const appPool = new Pool({ host: "127.0.0.1", port, user: "test_web", password: login,
+  const appPool = testPool({ host: "127.0.0.1", port, user: "test_web", password: login,
     database: "postgres", max: 8, connectionTimeoutMillis: 5000, options: "-c role=weight_index_app" });
   t.after(async () => {
-    await appPool.end();
-    await pool.end();
+    await appPool.shutdown();
+    await pool.shutdown();
     await cluster.stop();
     // Windows can briefly retain a directory handle after the server exits.
     // Only remove this test's fresh mkdtemp directory. Propagate final errors.

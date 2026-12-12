@@ -7,11 +7,11 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { regularFile, installContent, manifests, workspace } from "./preflight";
 import { test } from "node:test";
-import { Pool, type PoolClient } from "pg";
+import type { PoolClient } from "pg";
 import { checkRepo, baseCommit, securityTests, checkHistory, checkPath, checkScripts, checkSource, checkWorkflow, migrations } from "./policy";
 import { handleCatalog } from "../catalog";
 import { checkWebRole } from "../api";
-import { testPostgres } from "./test-postgres";
+import { testPool, testPostgres } from "./test-postgres";
 
 const read=(path:string)=>readFileSync("../../"+path,"utf8").replaceAll("\r\n","\n");
 
@@ -190,10 +190,18 @@ test("migrated runtime grants deny public and cross-role disclosures",async t=>{
 
 test("pool checks the actual login and rejects elevation before the first query",async t=>{
   const {pool,appUrl}=await testPostgres(t);
+  const concurrent=testPool({connectionString:appUrl});
+  let ended=0;
+  concurrent.on("connect",client=>client.once("end",()=>{ ended++; }));
+  const clients=await Promise.all([concurrent.connect(),concurrent.connect()]);
+  for(const client of clients) client.release();
+  await concurrent.shutdown();
+  assert.equal(ended,2);
+  await assert.rejects(concurrent.query("SELECT 1"),/after calling end/);
   const probe=async(connectionString:string)=>{
-    const web=new Pool({connectionString,onConnect:checkWebRole});
+    const web=testPool({connectionString,onConnect:checkWebRole});
     try { return (await web.query("SELECT current_user AS active")).rows[0].active; }
-    finally { await web.end(); }
+    finally { await web.shutdown(); }
   };
   const owner=await pool.connect();
   try {
@@ -254,10 +262,10 @@ test("pool checks the actual login and rejects elevation before the first query"
   const privileged=new URL(appUrl);
   privileged.username="postgres";
   privileged.password=String(pool.options.password);
-  const validOwner=new Pool({connectionString:privileged.href});
+  const validOwner=testPool({connectionString:privileged.href});
   try {
     assert.equal((await validOwner.query("SELECT session_user AS login")).rows[0].login,"postgres");
-  } finally { await validOwner.end(); }
+  } finally { await validOwner.shutdown(); }
   const previous=process.env.DATABASE_URL;
   try {
     process.env.DATABASE_URL=privileged.href;

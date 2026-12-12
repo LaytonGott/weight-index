@@ -349,6 +349,8 @@ The live projection requires complete current coverage under the same 30-day rul
 
 The static page contains no catalog data. It reads current stats and ten models per page from the same-origin APIs without cookies, redirects or caching. Refresh updates both reads. Opening a model pins file pages to its repository, snapshot and commit. Counts and seeder reports reflect the last read. Active reports do not confirm reachability. Storage uses decimal units.
 
+The model panel shows verification coverage before the file list. Each file expands to show its trusted SHA-256 or a pending state. Revision details expose the repository, commit and snapshot ID. The verification guide is available only when the catalog reports no missing checksums and the registry origin is suitable for CLI commands. The setup guide converts a whole number of decimal GB to bytes and suggests enough space for the selected revision. Copying instructions never registers a key or verifies a copy. The CLI rechecks the current revision and the complete manifest.
+
 The client discards magnet strings and infohashes after checking eligibility. Only an explicit copy action requests fresh permission for that pin. The action requires a single current match, an allowed license, the redistribution flag and an exact tracker-free BitTorrent v2 magnet matching the API hash. Failed reads never copy old data. Changes after a successful read cannot recall previously disclosed links. The browser never starts a client, connects to peers or fetches model bytes.
 
 ## CLI verification

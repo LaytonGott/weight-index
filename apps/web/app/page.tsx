@@ -4,10 +4,10 @@ import { useEffect, useRef, useState } from "react";
 import { ArrowRight, ChevronRight, RefreshCw, Search, X } from "lucide-react";
 import { bytes, stats, useCatalog, useRead, type Model, type Stats } from "./registry";
 import { Activity } from "./activity";
+import { CoverageRing, licenseName, risks } from "./model-ui";
 import { Publisher } from "./marks";
 import { Details, Guide, Modal } from "./panels";
 
-const risks = { all: "All models", critical: "Critical", at_risk: "At risk", healthy: "Healthy" };
 const thresholds = { all: "All current revisions", critical: "No verified backups",
   at_risk: "1 or 2 verified backups", healthy: "3 or more verified backups" };
 type Filter = keyof typeof risks;
@@ -46,12 +46,6 @@ function Network({ data }: { data?: Stats }) {
   </div>;
 }
 
-const licenseLabels = new Map([
-  ["apache-2.0", "Apache 2.0"], ["mit", "MIT"], ["gemma", "Gemma"], ["llama3.1", "Llama 3.1"],
-  ["llama3.2", "Llama 3.2"], ["bsd-2-clause", "BSD 2-Clause"], ["bsd-3-clause", "BSD 3-Clause"],
-  ["qwen", "Qwen"], ["deepseek", "DeepSeek"], ["lfm1.0", "LFM 1.0"],
-]);
-
 function Row({ model: m, open }: { model: Model, open: () => void }) {
   return <tr>
     <td><div className="identity">
@@ -60,14 +54,10 @@ function Row({ model: m, open }: { model: Model, open: () => void }) {
         <span>{m.publisher}</span></div>
     </div></td>
     <td className="size-cell">{bytes(m.total_bytes)}</td>
-    <td className="license">{licenseLabels.get(m.license_name?.toLowerCase() ?? "") ?? m.license_name ?? "Unknown"}</td>
+    <td className="license">{licenseName(m.license_name)}</td>
     <td className="copies" title="Target of 3 verified backups">
       <div className="progress">
-        <svg className={"segments " + m.risk} width="16" height="16" viewBox="0 0 20 20" aria-hidden="true">
-          {[0,1,2].map(i => <path key={i} transform={"rotate(" + (120*i) + " 10 10)"}
-            className={m.verified_backup_count > i ? "filled" : ""}
-            d="M11.4 2.1A8 8 0 0 1 17.52 12.74"/>)}
-        </svg>
+        <CoverageRing model={m}/>
         <span className="count">{format(m.verified_backup_count)}<span className="target"> / 3</span>
           <span className="mobile-only"> {m.verified_backup_count === 1 ? "backup" : "backups"}</span></span>
         <span className={"status " + m.risk}>{risks[m.risk]}</span>

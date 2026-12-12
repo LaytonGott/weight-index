@@ -165,7 +165,17 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
         assert.equal(await page.locator("tr").filter({hasText:"Shared"}).locator(".seeds").textContent(),"1");
         if (process.env.UI_CAPTURE === "1") await page.screenshot({path:join(web,".next/desktop.png")});
         const focused = async (name:string) => assert.ok(await button(name).evaluate(el => el === document.activeElement),name);
+        const search = page.getByRole("textbox",{name:"Search models"});
+        await page.keyboard.press("/");
+        assert.ok(await search.evaluate(el => el === document.activeElement));
+        await page.keyboard.type("Example/");
+        assert.equal(await search.inputValue(),"Example/");
+        await button("Clear search").click();
+        assert.ok(await search.evaluate(el => el === document.activeElement));
         await button("Recent activity").click();
+        await page.keyboard.press("/");
+        await focused("Close");
+        assert.equal(await search.inputValue(),"");
         const handle = "Contributor " + contributor.profile_id.slice(0,13);
         await button(handle).waitFor();
         assert.equal(await dialog.locator("li").count(),1);
@@ -255,7 +265,6 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
         assert.ok(await dialog.locator("#files").evaluate(el => el===document.activeElement));
         assert.equal(await dialog.locator("li").count(),2);
         await button("Close").click();
-        const search = page.getByRole("textbox",{name:"Search models"});
         await search.fill("bad input");
         await text("Use a publisher or model ID without spaces.");
         await search.fill("notfound");
@@ -338,6 +347,26 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
         await button("Next").waitFor();
         await page.locator("tbody tr").nth(9).waitFor();
         assert.deepEqual(await rows.allTextContents(),first);
+        for (const repo of ["deepseek-ai/DeepSeek-V3-Base", "Qwen/Qwen2.5-72B", "mistralai/Mixtral-8x22B-v0.1",
+          "google/gemma-2-27b", "meta-llama/Llama-3.1-70B", "LiquidAI/LFM3-1.7B", "google-other/Other"]) {
+          await saveRevision(pg.db,parseRevision({repo,originCountry:"US"}, {
+            id:repo,sha:"f".repeat(40),cardData:{license:"apache-2.0"},siblings:[{rfilename:"file",size:1,
+              blobId:"e".repeat(40),lfs:{size:1,sha256:sha(Buffer.from("x"))}}],
+          }));
+        }
+        await search.fill("google");
+        await button("Other, google-other/Other").waitFor();
+        assert.equal(await page.locator("tbody tr").count(),2);
+        assert.equal(await page.locator("tr").filter({hasText:"google-other"}).locator(".avatar svg").count(),0);
+        assert.equal(await page.locator("tr").filter({hasText:"gemma-2-27b"}).locator(".avatar svg").count(),1);
+        await search.fill("Mixtral");
+        await button("Mixtral-8x22B-v0.1, mistralai/Mixtral-8x22B-v0.1").waitFor();
+        for (const width of [320,390,768,791,961,1151,1440]) {
+          await page.setViewportSize({width,height:850});
+          assert.deepEqual(await page.locator(".top .wrap, .heading, .card, .tools, tbody tr, .identity").evaluateAll(
+            els => els.filter(el => el.scrollWidth > el.clientWidth || el.getBoundingClientRect().right > innerWidth)
+              .map(el => el.className)),[],`Overflow at ${width}px`);
+        }
         assert.deepEqual(problems,[]);
       } finally { await browser.close(); }
     } finally {

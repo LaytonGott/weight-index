@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="340" height="220" viewBox="0 0 340 220" fill="none">
+  <defs>
+    <clipPath id="edge"><circle cx="214" cy="163" r="135"/></clipPath>
+    <radialGradient id="sea" cx="40%" cy="28%" r="70%">
+      <stop stop-color="#fff"/><stop offset=".75" stop-color="#e0f2ff"/><stop offset="1" stop-color="#bfdeff"/>
+    </radialGradient>
+    <linearGradient id="land" x2="1" y2=".6">
+      <stop stop-color="#9ad2ff"/><stop offset=".55" stop-color="#5eaeff"/><stop offset="1" stop-color="#348cfa"/>
+    </linearGradient>
+    <pattern id="dots" width="4" height="4" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1.35" fill="white"/>
+    </pattern>
+    <mask id="raster"><path fill="url(#dots)" d="M0 0H340V220H0z"/></mask>
+    <g id="point">
+      <circle r="11" fill="#1686ff" opacity=".14"/>
+      <circle r="5" fill="#1686ff" stroke="white" stroke-width="2"/>
+    </g>
+  </defs>
+  <g clip-path="url(#edge)">
+    <circle cx="214" cy="163" r="135" fill="url(#sea)"/>
+    <g stroke="#83bdf6" stroke-width=".65" opacity=".46" transform="rotate(-16 214 163)">
+      <ellipse cx="214" cy="163" rx="115" ry="135"/>
+      <ellipse cx="214" cy="163" rx="66" ry="135"/>
+      <path d="M214 28v270M79 163Q210 209 349 163M87 117Q214 159 341 117M110 77Q214 108 318 77M144 48Q214 68 284 48M86 205Q214 257 342 205"/>
+    </g>
+    <g mask="url(#raster)" fill="url(#land)">
+      <path d="M62 74l49-26 23 4 18 19-13 2-9-7-5 9 14 11 13-4-3 10-17 1-4 9 14-4 14-1-9 12-8 2-2 15-11 4-11 15 4 11-7-1-6-13-10 6-3 9 11 8 11-3 4 8 8 4-4 7-23-13-12-21-6-9-10-28zM129 180l10-7 24 7 6 10 18 5-3 15-16 18-6 29-22-12-2-29-16-20zM142 46l28-15 32-2 6 8-14 9-6 14-15 12-9-19-12 4z"/>
+      <path d="M203 149l18-18 23-4 8 13 12-1 11 23 21-4-6 16-13 13 2 16-14 10-4 17-19 6-5-29-8-8 2-16-25-3-8-13zM295 212l-2-15 7-6 2 9z"/>
+      <path d="M204 101l5-10 6 8-3 6zM212 87l5-10 7 19-6 3zM213 112l12-5 4-10 13-6 3-9-6 1-6 7-6-9 15-22 16-4-4 10-7 5 6 10 6-7 2-14 17-6 26-1 32 19 30 44-5 61-18-8-8-24-12 1-7 20-7-2-8-22-19-6-6-9-7 6 18 16-15 7-9-17-10-4-3-10 14-3-5-8-12 4-3-8-7-1 5 13-10-10-7 1-3 11-12 1z"/>
+    </g>
+  </g>
+  <circle cx="214" cy="163" r="135" stroke="#8ac5ff" opacity=".48"/>
+  <g stroke="#429dff" stroke-width="1.15">
+    <path d="M45 168Q158 -22 274 90T364 168" opacity=".48" stroke-dasharray="3 4"/>
+    <path d="M106 133Q219 -39 331 145M106 133Q200 63 257 175Q272 57 353 52"/>
+    <path d="M82 202Q160 177 246 73Q298 136 321 234" opacity=".65"/>
+  </g>
+  <use href="#point" x="106" y="133"/><use href="#point" x="246" y="73"/>
+  <use href="#point" x="257" y="175"/><use href="#point" x="331" y="145"/>
+  <circle cx="173" cy="149" r="3.2" fill="#328fff"/>
+  <circle cx="156" cy="81" r="3.2" fill="#328fff"/>
+</svg>

@@ -9,7 +9,18 @@ export const stats = z.object({
   models: count, models_preserved: count, models_at_risk: count,
   snapshots_with_zero_verified_backups: count, verified_bytes: size,
   verified_backups: count, active_seeders: count, generated_at: z.iso.datetime(),
-});
+}).refine(s => s.models_preserved + s.snapshots_with_zero_verified_backups === s.models &&
+  s.models_at_risk >= s.snapshots_with_zero_verified_backups && s.models_at_risk <= s.models)
+  .transform(s => ({
+    ...s,
+    counts: {
+      all: s.models,
+      critical: s.snapshots_with_zero_verified_backups,
+      at_risk: s.models_at_risk - s.snapshots_with_zero_verified_backups,
+      healthy: s.models - s.models_at_risk,
+    },
+  }));
+export type Stats = z.output<typeof stats>;
 const snapshot = z.object({
   id: z.uuid(), hf_commit_sha: z.string().regex(/^[a-f0-9]{40}$/), sealed_at: z.iso.datetime(),
   total_bytes: size, file_count: count, files_missing_sha256: count, verified_backup_count: count,
@@ -70,18 +81,43 @@ export async function freshMagnet(pin: Model, signal: AbortSignal) {
   return retrieval(m);
 }
 
+// Sort and total the whole result before slicing it into ten-row display pages.
+// Only the public projection survives each read, never the raw response.
+async function readCatalog(path: string, schema: typeof catalog, signal: AbortSignal) {
+  const models: Model[] = [];
+  let cursor: string | null = null;
+  do {
+    const page: z.output<typeof catalog> = await read(path + (cursor ? "&cursor=" + cursor : ""), schema, signal);
+    if (page.next_cursor && (!page.models.length || (cursor && page.next_cursor <= cursor))) {
+      throw new Error("Invalid catalog cursor");
+    }
+    models.push(...page.models);
+    cursor = page.next_cursor;
+  } while (cursor);
+  return models;
+}
+
+export function useCatalog(path: string, version: number) {
+  return useRequest(path, catalog, version, false, readCatalog);
+}
+
 export function useRead<T>(path: string, schema: z.ZodType<T>, version: number, retainDuringRefresh = false) {
+  return useRequest<T, z.ZodType<T>>(path, schema, version, retainDuringRefresh, read);
+}
+
+function useRequest<T, S>(path: string, schema: S, version: number, retainDuringRefresh: boolean,
+  load: (path: string, schema: S, signal: AbortSignal) => Promise<T>) {
   const key = version + ":" + path;
   const [result, setResult] = useState<{ key: string, path:string, data?: T }>();
   useEffect(() => {
     const controller = new AbortController();
-    read(path, schema, controller.signal).then(data => {
+    load(path, schema, controller.signal).then(data => {
       if (!controller.signal.aborted) setResult({ key, path, data });
     }).catch(() => {
       if (!controller.signal.aborted) setResult({ key, path });
     });
     return () => controller.abort();
-  }, [key, path, schema]);
+  }, [key, path, schema, load]);
   const refreshing = result?.key !== key;
   if (!result || (refreshing && !(retainDuringRefresh && result.path === path))) return null;
   return { ...result, refreshing };

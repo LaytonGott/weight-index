@@ -45,21 +45,21 @@ export function Guide({ join }: { join: boolean }) {
     <p>The CLI checks every local file against its SHA-256. The registry samples a random range in each nonempty file and checks a signed answer. Only complete sets of recent passes count.</p>
     <p>Verified storage sums the size of each current revision once per verified key. Sampling cannot prove every byte is intact or that keys use separate disks.</p>
     <h3>Which models need help?</h3>
-    <p>Critical models have no verified backups. At risk means one or two. The overview counts both groups as at risk. Healthy models have at least three.</p>
+    <p>Critical models have no verified backups. At risk means one or two. Healthy models have at least three. The headline counts every model with at least one backup.</p>
     <h3>What is an active seeder?</h3>
     <p>A verified key reporting that it shares a revision through an external client. Reports expire after an hour. Each key and revision pair counts once. Reachability is unconfirmed.</p>
   </>;
   return <>
     <h2 id="panel-title">Contribute storage</h2>
     <p>Use the Rust CLI from the weight-index repository. Your files stay on your disk. Seeding is optional.</p>
-    <h3>1. Create your private key once</h3>
+    <h3><span className="mono">1.</span> Create your private key once</h3>
     <Command text="cargo run --locked -- init"/>
     <p>Keep the key private and backed up. There is no account recovery.</p>
     {origin ? <>
-      <h3>2. Register your storage budget</h3>
-      <p>Replace the 50 GB example with your available bytes. Confirm the registry address before signing.</p>
+      <h3><span className="mono">2.</span> Register your storage budget</h3>
+      <p>Replace the <span className="mono">50 GB</span> example with your available bytes. Confirm the registry address before signing.</p>
       <Command text={"cargo run --locked -- register --registry " + origin + " --bytes 50000000000"}/>
-      <h3>3. Find a model that fits</h3>
+      <h3><span className="mono">3.</span> Find a model that fits</h3>
       <Command text={"cargo run --locked -- recommend --registry " + origin}/>
       <p>Check the publisher terms and obtain the exact revision independently. Open its model details for the verification command.</p>
       <h3>Optional public profile</h3>
@@ -102,7 +102,7 @@ function Retrieval({ pin }: { pin: Model }) {
     {pin.seeders === undefined || status === "revoked"
       ? <p role="status">Retrieval unavailable for this revision.</p>
       : <>
-        <p>{pin.seeders} active {pin.seeders === 1 ? "seeder" : "seeders"} reported. Reachability is unconfirmed. Check the publisher terms. Using a public DHT reveals your network address to peers.</p>
+        <p><span className="mono">{pin.seeders}</span> active {pin.seeders === 1 ? "seeder" : "seeders"} reported. Reachability is unconfirmed. Check the publisher terms. Using a public DHT reveals your network address to peers.</p>
         <button className="secondary" onClick={copy} disabled={status === "pending"}><Magnet size={16}/>Copy magnet</button>
         <span role="status">
           {status === "copied" && "Magnet copied"}
@@ -127,7 +127,7 @@ function Files({ pin }: { pin: Model }) {
   const next = data.next_cursor;
   return <>
     <ul>{data.files.map(f => <li key={f.file_id}>
-      <strong><bdi>{f.path}</bdi></strong> ({bytes(f.size_bytes)})
+      <strong><bdi>{f.path}</bdi></strong> <span className="mono">({bytes(f.size_bytes)})</span>
       <code>{f.sha256 ?? "SHA-256 pending"}</code>
     </li>)}</ul>
     {(next || cursor) && <div className="paging"><span>Page {pages.length+1}</span>
@@ -139,18 +139,18 @@ function Files({ pin }: { pin: Model }) {
 export function Details({ pin }: { pin: Model }) {
   const origin = registryOrigin();
   return <>
-    <h2 id="panel-title">{pin.repo}</h2>
-    <p>{bytes(pin.total_bytes)} &middot; {pin.license_name ?? "Unknown license"} &middot; {pin.verified_backup_count} verified {pin.verified_backup_count === 1 ? "backup" : "backups"}</p>
+    <h2 id="panel-title" className="mono">{pin.repo}</h2>
+    <p><span className="mono">{bytes(pin.total_bytes)}</span> &middot; {pin.license_name ?? "Unknown license"} &middot; <span className="mono">{pin.verified_backup_count}</span> verified {pin.verified_backup_count === 1 ? "backup" : "backups"}</p>
     <h3>Hugging Face commit</h3><code>{pin.hf_commit_sha}</code>
     <h3>Snapshot ID</h3><code>{pin.id}</code>
     <Retrieval pin={pin}/>
     <h3>Verify a local copy</h3>
-    {pin.files_missing_sha256 ? <p>Waiting for {pin.files_missing_sha256} trusted checksums.</p> :
+    {pin.files_missing_sha256 ? <p>Waiting for <span className="mono">{pin.files_missing_sha256}</span> trusted checksums.</p> :
       origin ? <>
         <p>Use your registered key. Replace ./model with the dedicated read-only folder for this exact commit.</p>
         <Command text={"cargo run --locked -- verify --registry " + origin + " --snapshot " + pin.id + " --root ./model"}/>
       </> : <p>Use HTTPS for CLI instructions.</p>}
-    <h3 id="files" tabIndex={-1}>Files and SHA-256 ({pin.file_count})</h3>
+    <h3 id="files" tabIndex={-1}>Files and SHA-256 <span className="mono">({pin.file_count})</span></h3>
     <Files pin={pin}/>
   </>;
 }

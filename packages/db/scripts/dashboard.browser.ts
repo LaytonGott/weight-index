@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { chromium } from "playwright";
-import { catalog, bytes } from "../../../apps/web/app/registry";
+import { catalog, bytes, stats } from "../../../apps/web/app/registry";
 import { profileSigner } from "./profile-fixture";
 import { buildBank } from "./bank";
 import { parseRevision, saveRevision } from "./huggingface";
@@ -16,6 +16,19 @@ import { testPostgres } from "./test-postgres";
 const web = resolve("../../apps/web");
 const swarm = "a".repeat(64);
 const sha = (b: Buffer) => createHash("sha256").update(b).digest("hex");
+
+test("coverage splits zero, partial and healthy counts and rejects inconsistent totals", () => {
+  const source = { models:16, models_preserved:1, models_at_risk:16,
+    snapshots_with_zero_verified_backups:15, verified_bytes:"3476072887",
+    verified_backups:1, active_seeders:0, generated_at:new Date().toISOString() };
+  assert.deepEqual(stats.parse(source).counts,{all:16,critical:15,at_risk:1,healthy:0});
+  assert.deepEqual(stats.parse({...source,models:0,models_preserved:0,models_at_risk:0,
+    snapshots_with_zero_verified_backups:0,verified_bytes:"0",verified_backups:0}).counts,
+    {all:0,critical:0,at_risk:0,healthy:0});
+  for (const change of [{models_preserved:2},{models_at_risk:14},{models_at_risk:17}]) {
+    assert.throws(() => stats.parse({...source,...change}));
+  }
+});
 
 async function seed({ db, pool }: Awaited<ReturnType<typeof testPostgres>>, origin:string) {
   const member = profileSigner();
@@ -159,10 +172,17 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
         await button("Shared, Example/Shared").waitFor();
         await button("Retry").click();
         await text("4 verified backups");
-        assert.deepEqual(await page.locator(".card strong").allTextContents(),["16.4 KB","2","3","1"]);
+        await text("2 of 4 tracked models have a verified backup.");
+        assert.deepEqual(await page.locator(".card strong").allTextContents(),["16.4 KB","1","1","2","1"]);
+        assert.deepEqual(await page.locator(".coverage i").evaluateAll(items=>items.map(el=>el.className)),
+          ["critical","critical","at_risk","healthy"]);
+        assert.deepEqual(await page.locator(".filters span").allTextContents(),["4","2","1","1"]);
+        await text("4 models · 16.4 KB total");
         await button("Shared, Example/Shared").waitFor();
         assert.equal(await page.locator("tbody tr").count(),4);
-        assert.equal(await page.locator("tr").filter({hasText:"Shared"}).locator(".seeds").textContent(),"1");
+        assert.equal(await page.locator("tr").filter({hasText:"Shared"}).locator(".seeds").innerText(),"1");
+        assert.equal(await page.locator("tr").filter({hasText:"Restricted"}).locator(".seeds").innerText(),"0");
+        assert.equal(await page.locator(".bars .filled").count(),4);
         if (process.env.UI_CAPTURE === "1") await page.screenshot({path:join(web,".next/desktop.png")});
         const focused = async (name:string) => assert.ok(await button(name).evaluate(el => el === document.activeElement),name);
         const search = page.getByRole("textbox",{name:"Search models"});
@@ -199,7 +219,9 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
         await button("All activity").click();
         await text("No public proofs to show.");
         await button("Close").click();
-        await button("All models").focus();
+        await search.focus();
+        await page.keyboard.press("Tab");
+        await focused("All models");
         await page.keyboard.press("Tab");
         await focused("Critical");
         await page.keyboard.press("Tab");
@@ -212,7 +234,11 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
         await page.keyboard.press("Tab");
         await focused("Healthy");
         await page.keyboard.press("Tab");
-        assert.ok(await page.getByRole("textbox").evaluate(el => document.activeElement === el));
+        const sizeSort = page.getByRole("button",{name:/^size$/i});
+        const backupSort = page.getByRole("button",{name:/^backups$/i});
+        assert.ok(await sizeSort.evaluate(el => document.activeElement === el));
+        await page.keyboard.press("Tab");
+        assert.ok(await backupSort.evaluate(el => document.activeElement === el));
         await page.keyboard.press("Tab");
         await focused("Shared, Example/Shared");
         await page.keyboard.press("Enter");
@@ -285,7 +311,8 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
           assert.equal(bounds.length,10);
           assert.ok(bounds.every(Boolean));
           if (process.env.UI_CAPTURE === "1") await page.screenshot({path:join(web,`.next/mobile-${width}.png`),fullPage:true});
-          await button("Contribute").click();
+          assert.equal(await page.locator("tr").filter({hasText:"Shared"}).locator(".seeds").innerText(),"0 seeders");
+          await button("Contribute storage").click();
           await dialog.waitFor();
           assert.ok((await dialog.innerText()).includes("register --registry "+origin+" --bytes"));
           assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth));
@@ -300,7 +327,7 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
         await pg.pool.query("UPDATE models SET redistribution_allowed=true WHERE hf_repo_id='Example/Shared'");
         await pg.pool.query("UPDATE models SET bt_v2_infohash=$1 WHERE hf_repo_id='Example/Shared'",[swarm]);
         await refresh.click();
-        await page.locator(".seeds").filter({hasText:"0"}).waitFor({state:"attached"});
+        await page.locator("tr").filter({hasText:"Shared"}).locator(".seeds").filter({hasText:"0 seeders"}).waitFor();
         assert.ok(await refresh.evaluate(el => el===document.activeElement));
         await row.click();
         await text(checksum);
@@ -325,9 +352,10 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
         await button("Close").click();
         for (let i=0; i<7; i++) {
           const repo = "Page/Model-" + i;
+          const content = Buffer.alloc(2+i,7);
           await saveRevision(pg.db,parseRevision({repo,originCountry:"US"}, {
-            id:repo,sha:"e".repeat(40),siblings:[{rfilename:"file",size:1,blobId:"d".repeat(40),
-              lfs:{size:1,sha256:sha(Buffer.from("x"))}}],
+            id:repo,sha:"e".repeat(40),siblings:[{rfilename:"file",size:content.length,blobId:"d".repeat(40),
+              lfs:{size:content.length,sha256:sha(content)}}],
           }));
         }
         await page.getByRole("button",{name:/Refresh registry/}).click();
@@ -347,6 +375,21 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
         await button("Next").waitFor();
         await page.locator("tbody tr").nth(9).waitFor();
         assert.deepEqual(await rows.allTextContents(),first);
+        await sizeSort.click();
+        assert.equal(await rows.first().textContent(),"Shared");
+        assert.deepEqual((await rows.allTextContents()).slice(1,8),Array.from({length:7},(_,i)=>"Model-"+i));
+        await sizeSort.click();
+        assert.equal(await page.locator("th[aria-sort=descending]").count(),1);
+        await button("Next").click();
+        assert.deepEqual(await rows.allTextContents(),["Shared"]);
+        await backupSort.click();
+        assert.equal(await rows.count(),10);
+        assert.ok(!(await rows.allTextContents()).includes("Restricted"));
+        await backupSort.click();
+        assert.equal(await rows.first().textContent(),"Restricted");
+        await page.locator("tbody tr").first().click({position:{x:16,y:16}});
+        await text("Example/Restricted");
+        await button("Close").click();
         for (const repo of ["deepseek-ai/DeepSeek-V3-Base", "Qwen/Qwen2.5-72B", "mistralai/Mixtral-8x22B-v0.1",
           "google/gemma-2-27b", "meta-llama/Llama-3.1-70B", "LiquidAI/LFM3-1.7B", "google-other/Other"]) {
           await saveRevision(pg.db,parseRevision({repo,originCountry:"US"}, {

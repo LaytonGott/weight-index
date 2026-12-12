@@ -30,7 +30,7 @@ function Events({ profile, select }: { profile?: string, select: (id: string) =>
       <>{profile && <code>{profile}</code>}<ul aria-live="polite" aria-relevant="additions removals">{events.map(e => <li key={e.profile_id + "/" + e.hf_repo_id} className="event">
         <div><ShieldCheck size={17}/><strong>{e.hf_repo_id}</strong></div>
         <div>{!profile && <button onClick={() => select(e.profile_id)}>
-          Contributor {e.profile_id.slice(0,13)}
+          Contributor <span className="mono">{e.profile_id.slice(0,13)}</span>
         </button>}<time dateTime={e.verified_day}>{e.verified_day}</time></div>
       </li>)}</ul></>}
   </>;
@@ -52,7 +52,7 @@ export function Activity() {
   return <>
     <h2 id="panel-title" ref={title} tabIndex={-1}>{profile ? "Contributor profile" : "Recent activity"}</h2>
     {profile && <button className="help" onClick={() => select()}><ArrowLeft size={16}/>All activity</button>}
-    <p>Up to 20 current backups from contributors who opted in. Dates are in UTC. Updates every 30 seconds while open.</p>
+    <p>Up to <span className="mono">20</span> current backups from contributors who opted in. Dates are in UTC. Updates every <span className="mono">30</span> seconds while open.</p>
     {visible && <Events key={profile ?? "feed"} profile={profile} select={select}/>}
   </>;
 }

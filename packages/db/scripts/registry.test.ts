@@ -18,8 +18,9 @@ const payload = {
   siblings: [file, weights],
 };
 
-test("15 distinct seeds and trusted checksum provenance", () => {
-  assert.equal(new Set(seeds.map(seed => seed.repo)).size, 15);
+test("16 distinct seeds and trusted checksum provenance", () => {
+  assert.equal(seeds.length, 16);
+  assert.equal(new Set(seeds.map(seed => seed.repo.toLowerCase())).size, 16);
   const { model, files } = parseRevision(entry, payload);
   assert.equal(model.licenseType, "apache_2_0");
   assert.equal(files[0]?.sha256, null);
@@ -27,6 +28,18 @@ test("15 distinct seeds and trusted checksum provenance", () => {
   assert.equal(files[1]?.sha256, weights.lfs.sha256);
   assert.equal(files[1]?.sizeBytes, weights.size);
   assert.equal(parseRevision(entry, { ...payload, cardData: null }).model.licenseType, "unknown");
+});
+
+test("ungated LiquidAI snapshots with a custom license stay private for retrieval", () => {
+  const liquid = seeds.find(seed => seed.repo === "LiquidAI/LFM3-1.7B");
+  assert.ok(liquid);
+  assert.equal(liquid.originCountry, "US");
+  const card = { ...payload, id: liquid.repo, gated: false, tags: ["license:other"],
+    cardData: { license: "other", license_name: "lfm1.0" } };
+  const { model } = parseRevision(liquid, card);
+  assert.equal(model.licenseName, "lfm1.0");
+  assert.equal(model.redistributionAllowed, false);
+  assert.throws(() => parseRevision(liquid, { ...card, id: liquid.repo + "-Base" }), /Repository mismatch/);
 });
 
 test("unusual license fields stay unknown and custom names are retained", () => {

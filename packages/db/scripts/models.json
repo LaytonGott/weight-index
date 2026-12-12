@@ -58,5 +58,9 @@
   {
     "repo": "google/gemma-2-27b",
     "originCountry": "US"
+  },
+  {
+    "repo": "LiquidAI/LFM3-1.7B",
+    "originCountry": "US"
   }
 ]

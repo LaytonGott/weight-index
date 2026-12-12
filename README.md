@@ -40,7 +40,7 @@ Migration 0009 requires a dedicated Postgres cluster and a migration account wit
 
 Use migrations so the database installs the snapshot and challenge triggers. Give the importer only the table privileges it needs. Keep schema ownership and migration privileges separate. Runtime roles must have no DDL or TRUNCATE privileges. Reserve supplemental checksum inserts for the trusted verifier.
 
-The [seed list](packages/db/scripts/models.json) covers 15 base models from Qwen, DeepSeek, Llama, Mistral and Gemma. Country codes describe publishers. The importer calls the public Hugging Face revision API with `blobs=true` to get the main commit, model card license metadata and complete file manifest together. No Hugging Face token or file downloads are needed.
+The [seed list](packages/db/scripts/models.json) covers 16 models from Qwen, DeepSeek, Llama, Mistral, Gemma and Liquid AI. Country codes describe publishers. The importer calls the public Hugging Face revision API with `blobs=true` to get the main commit, model card license metadata and complete file manifest together. No Hugging Face token or file downloads are needed.
 
 Each model runs in one transaction. A new commit creates a sealed snapshot. Reruns update model metadata and skip sealed revisions. A failed model leaves no partial import. The command continues and exits nonzero if any model failed. Rerun after transient failures.
 

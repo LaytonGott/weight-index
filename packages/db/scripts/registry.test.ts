@@ -1,3 +1,4 @@
+import { canonical,labs } from "./discover";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { PGlite } from "@electric-sql/pglite";
@@ -191,4 +192,11 @@ test("migrations, atomic snapshots, range bounds and challenge lifecycle", async
   await assert.rejects(client.exec("DELETE FROM nodes"), /foreign key/);
   await client.exec(issue.replace("'e'", "'c'"));
   assert.equal(await count(), 0);
+});
+
+test("only official publisher candidates, no adapters or quantized repacks",()=>{
+ assert.equal(Object.keys(labs).length,13);
+ assert.ok(canonical("Qwen/Qwen3-32B-Instruct","Qwen"));
+ for(const name of ["fake/Qwen","Qwen/a/GGUF","Qwen/m-GGUF","Qwen/m-AWQ","Qwen/test","Qwen/a-LoRA","Qwen/adapter","Qwen/../b"])
+   assert.equal(canonical(name,"Qwen"),false);
 });

@@ -30,7 +30,7 @@ const current = sql`
 const catalog = sql`
   SELECT m.id,m.hf_repo_id,m.display_name,m.publisher,m.origin_country,
     m.license_type,m.license_name,s.id AS snapshot_id,s.hf_commit_sha,s.sealed_at,
-    s.license_type AS snapshot_license,s.license_name AS snapshot_name,s.origin_country AS snapshot_country,
+    s.license_type AS snapshot_license,coalesce(s.license_name,case when not m.redistribution_allowed then m.license_name end) AS snapshot_name,s.origin_country AS snapshot_country,
     (m.redistribution_allowed AND s.license_type=m.license_type AND s.license_name IS NOT DISTINCT FROM m.license_name) AS allowed,
     m.bt_v2_infohash,coalesce(live.active_seeders,0) AS active_seeders,
     v.verified_backup_count::int AS copies,
@@ -159,4 +159,27 @@ export async function handleCatalog(request: Request, endpoint: Endpoint) {
     console.error("Catalog read failed");
     return failure(503,"service_unavailable");
   }
+}
+
+// Explicit public fields only. One read snapshot, no holder data or revocable discovery links.
+export async function exportCatalog(db:NodePgDatabase) {
+  const {rows}=await db.execute(sql`
+    SELECT m.hf_repo_id,m.publisher,s.hf_commit_sha,s.id AS snapshot_id,
+      coalesce(s.license_name,case when not m.redistribution_allowed then m.license_name end) AS license_name,
+      v.verified_backup_count::int AS verified_backup_count,
+      sum(f.size_bytes)::text AS total_bytes,
+      json_agg(json_build_object('path',f.path,'size_bytes',f.size_bytes::text,'sha256',coalesce(f.sha256,h.sha256)) ORDER BY f.path) AS files
+    ${current}
+    JOIN verified_backup_counts v ON v.snapshot_id=s.id
+    JOIN model_files f ON f.snapshot_id=s.id LEFT JOIN file_checksums h ON h.file_id=f.id
+    GROUP BY m.id,s.id,v.verified_backup_count HAVING sum(f.size_bytes)>0 ORDER BY m.hf_repo_id`);
+  return new Response(rows.map(row=>JSON.stringify(row)+"\n").join(""),{headers:{
+    "Content-Type":"application/x-ndjson; charset=utf-8",
+    "Cache-Control":"public, max-age=60, s-maxage=600, stale-while-revalidate=60",
+    "X-Content-Type-Options":"nosniff"
+  }});
+}
+export async function handleExport(){
+  try{return await exportCatalog(database("catalog"));}
+  catch{return failure(503,"service_unavailable");}
 }

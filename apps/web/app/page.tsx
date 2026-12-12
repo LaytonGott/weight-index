@@ -41,7 +41,7 @@ function Row({ model: m, open }: { model: Model, open: () => void }) {
         <span>{m.publisher} &middot; <code title={m.hf_commit_sha}>{m.hf_commit_sha.slice(0,8)}</code></span></div>
     </div></td>
     <td className="size-cell" title={m.total_bytes+" bytes"}>{bytes(m.total_bytes)}</td>
-    <td className="license">{licenseName(m.license_name)}</td>
+    <td className="license">{licenseName(m.license_name)}<small className="block">{m.eligible?"Pull eligible":"Verification only"}</small></td>
     <td className="copies" title="Target of 3 verified backups">
       <div className="progress">
         <CoverageRing model={m}/>
@@ -59,12 +59,9 @@ type SortKey = "total_bytes" | "verified_backup_count";
 type Sort = { field: SortKey, direction: "ascending" | "descending" };
 const pageSize = 10;
 
-function totalGB(models: Model[]) {
+function totalSize(models: Model[]) {
   const sum = models.reduce((total, m) => total + BigInt(m.total_bytes), BigInt(0));
-  if (sum < BigInt(1_000_000_000)) return bytes(sum.toString());
-  const tenths = (sum + BigInt(50_000_000)) / BigInt(100_000_000);
-  const fraction = tenths % BigInt(10);
-  return (tenths / BigInt(10)).toLocaleString("en-US") + (fraction ? "." + fraction : "") + " GB";
+  return bytes(sum.toString());
 }
 
 function Registry({ version, data, refresh, pending, select, finding, setFinding }: {
@@ -117,7 +114,7 @@ function Registry({ version, data, refresh, pending, select, finding, setFinding
     const x = BigInt(a[sort.field]), y = BigInt(b[sort.field]);
     return (x < y ? -1 : x > y ? 1 : 0) * (sort.direction === "ascending" ? 1 : -1);
   }) : models?.slice().sort((a,b) => a.verified_backup_count-b.verified_backup_count ||
-    Number(b.bank_ready)-Number(a.bank_ready) || Number(a.total_bytes)-Number(b.total_bytes));
+    (BigInt(a.total_bytes)<BigInt(b.total_bytes)?-1:BigInt(a.total_bytes)>BigInt(b.total_bytes)?1:a.repo.localeCompare(b.repo)));
   const lastPage = Math.max(0, Math.ceil((models?.length ?? 0) / pageSize) - 1);
   const current = Math.min(page, lastPage);
   function go(to: number) {
@@ -140,7 +137,7 @@ function Registry({ version, data, refresh, pending, select, finding, setFinding
       <p className="purpose">{pending ? <span role="status">Loading statistics...</span> :
         !counts ? <span role="alert">Statistics unavailable. <button onClick={refresh}>Retry</button></span> :
         <strong>{format(counts.critical)} {counts.critical===1?"model has":"models have"} no verified backups. </strong>}
-        Store a copy on your own hardware and prove you still have it. No file uploads or public torrent client required.</p>
+        Verify cold storage privately without joining a swarm or exposing your IP to peers. For eligible models, <code>weight-index pull</code> checks HTTPS mirrors and offers optional BitTorrent when available.</p>
       <form className="finder" onSubmit={event=>{event.preventDefault();find();}}>
         <div>I have <input aria-label="Free space" value={space} inputMode="decimal" maxLength={11}
           aria-invalid={badSpace} onChange={e=>{setSpace(e.target.value); setPage(0);}}/>
@@ -151,8 +148,8 @@ function Registry({ version, data, refresh, pending, select, finding, setFinding
       </form>
       <ol className="steps">
         <li>Choose an endangered model that fits your drive.</li>
-        <li>Download the pinned revision from Hugging Face.</li>
-        <li>Verify your local copy with the Rust CLI.</li>
+        <li>Get the pinned files from a mirror or publisher.</li>
+        <li>Verify your local copy with weight-index.</li>
       </ol>
     </div>
     <div className="board-title">
@@ -197,7 +194,7 @@ function Registry({ version, data, refresh, pending, select, finding, setFinding
             .map(m => <Row key={m.id} model={m} open={() => select(m)}/>)}</tbody>
         </table>
         <div className="summary">
-          <span>{format(ordered.length)} {ordered.length === 1 ? "model" : "models"} · {totalGB(ordered)} total</span>
+          <span>{format(ordered.length)} {ordered.length === 1 ? "model" : "models"} · {totalSize(ordered)} total</span>
           {lastPage > 0 && <div className="paging">
             <span aria-live="polite">Page {current + 1}</span>
             <button disabled={!current} onClick={() => go(current - 1)}>Previous</button>
@@ -232,6 +229,7 @@ export default function Home() {
         pending={!result} refresh={()=>refresh(v=>v+1)} select={show}/>
       <footer>
         <Network data={result?.data}/>
+        <a href="/catalog.jsonl" download>Download catalog (JSONL)</a> &middot; <a href="/agent-setup.txt">Agent setup guide</a>
         <h2>How recovery works</h2>
         <p><strong>After a takedown</strong> weight-index shows which pinned revisions community members recently verified on their drives. This ledger coordinates backups. It hosts no files. Private NAS owners can verify cold storage without sharing. For eligible models, volunteers can offer independently checked HTTPS mirrors or opt into BitTorrent. Downloads go directly to those sources. Recovery still depends on a reachable copy.</p>
         <p><strong>Privacy</strong> Verification never joins a public BitTorrent swarm or exposes your IP to peers. Seeding is optional and can reveal your IP. Your public profile is off by default.</p>

@@ -55,30 +55,35 @@ function Setup({ pin }: { pin?: Model }) {
   return <>
     <p>Keep a model on your own disk. The CLI sends signed proofs without uploading your files. Seeding is optional.</p>
     <h3>1. Set up the command line</h3>
-    <p>Install Rust. Download and unpack LaytonGott/weight-index from GitHub, or clone it with the GitHub CLI. Run the remaining commands in the weight-index folder.</p>
-    <CopyValue text={"gh repo clone LaytonGott/weight-index\ncd weight-index"} label="setup commands"/>
+    <p>Review the installer first. It verifies the release checksum. Open a new terminal after installation.</p>
+    {origin && <>
+      <h4>macOS or Linux</h4>
+      <CopyValue text={"curl -fsSL "+origin+"/install.sh | sh"} label="shell installer"/>
+      <h4>Windows PowerShell</h4>
+      <CopyValue text={"Invoke-RestMethod "+origin+"/install.ps1 | Invoke-Expression"} label="PowerShell installer"/>
+    </>}
     <h3>2. Create a private key once</h3>
     <p>Skip this if you have a key. Keep a private backup. Lost keys cannot be recovered.</p>
-    <CopyValue text="cargo run --locked -- init" label="key command"/>
+    <CopyValue text="weight-index init" label="key command"/>
     {origin ? <>
       <h3>3. Register your storage budget</h3>
       <p>Choose how much space to offer. Registration leaves your disk unchanged. Confirm the registry address before signing.</p>
       <label className="budget">Available space <input inputMode="numeric" value={input} maxLength={7}
         aria-invalid={!valid} onChange={event => setInput(event.target.value)}/> GB</label>
       {valid ? <CopyValue key={String(budget)} label="registration command"
-        text={"cargo run --locked -- register --registry " + origin + " --bytes " + budget}/> :
+        text={"weight-index register --registry " + origin + " --bytes " + budget}/> :
         <p role="alert">{minimum > 9007199n ? "This revision exceeds the per-node storage limit." : "Enter a whole number from " + minimum + " to 9,007,199 GB."}</p>}
       {!pin && <>
         <h3>4. Find a model that fits</h3>
-        <CopyValue text={"cargo run --locked -- recommend --registry " + origin} label="recommendation command"/>
+        <CopyValue text={"weight-index recommend --registry " + origin} label="recommendation command"/>
         <p>Check the publisher terms and obtain the exact revision independently. Open that model in the registry and choose Verify a copy.</p>
         <details className="more">
           <summary>Optional public profile<ChevronRight size={16}/></summary>
           <p>Your profile starts private. Publishing links future verified backups, model names and UTC dates to a random ID. Hiding it removes the feed entries. Others may have saved them.</p>
           <h4>Publish profile</h4>
-          <CopyValue text={"cargo run --locked -- profile publish --registry " + origin} label="publish command"/>
+          <CopyValue text={"weight-index profile publish --registry " + origin} label="publish command"/>
           <h4>Hide profile</h4>
-          <CopyValue text={"cargo run --locked -- profile hide --registry " + origin} label="hide command"/>
+          <CopyValue text={"weight-index profile hide --registry " + origin} label="hide command"/>
         </details>
       </>}
     </> : <p>Open the registry over HTTPS to register.</p>}
@@ -198,9 +203,9 @@ export function Details({ pin }: { pin: Model }) {
   const minimum=(BigInt(pin.total_bytes)+999999999n)/1000000000n;
   const [space,setSpace]=useState(String(minimum));
   const budget=/^[1-9]\d{0,6}$/.test(space)?BigInt(space):0n;
-  const folder="../model-"+pin.id;
-  const verify="cargo run --locked -- verify --registry "+origin+" --snapshot "+pin.id+" --root "+folder;
-  const register="cargo run --locked -- register --registry "+origin+" --bytes "+budget*1000000000n;
+  const folder="./model-"+pin.id;
+  const verify="weight-index verify --registry "+origin+" --snapshot "+pin.id+" --root "+folder;
+  const register="weight-index register --registry "+origin+" --bytes "+budget*1000000000n;
   return <>
     <div className="model-title">
       <Publisher repo={pin.repo}/>
@@ -231,20 +236,20 @@ export function Details({ pin }: { pin: Model }) {
       </> : <strong className="private-copy">Verification only. Direct mirrors disabled by model license.</strong>}
       {pin.eligible && <>
       <h3>Download from Hugging Face</h3>
-      <p>Check the license and request access if needed. Install Rust and the Hugging Face CLI. Run these commands from a checkout of LaytonGott/weight-index.</p>
+      <p>Check the license and request access if needed. Use the Hugging Face CLI for publisher downloads.</p>
       <CopyValue label="download command" text={"hf download "+pin.repo+" --revision "+pin.hf_commit_sha+" --local-dir "+folder}/>
       </>}
       <h4>Pinned commit</h4>
       <CopyValue text={pin.hf_commit_sha} label="commit"/>
       <h3>Verify your copy</h3>
-      {!pin.eligible && <p>Use your own authorized copy of this commit. From the weight-index repository, replace the path after <code>--root</code> with your local folder.</p>}
+      {!pin.eligible && <p>Use your own authorized copy of this commit. Replace the path after <code>--root</code> with your local folder.</p>}
       {pin.files_missing_sha256 || !pin.bank_ready ? <p>This revision cannot count toward the board yet. Wait for verification before setting up a new copy.</p> :
         !origin ? <p>Use HTTPS for CLI instructions.</p> : <>
         <p>Keep the downloaded folder read-only. New contributors run all three commands once. Already registered? Run only the last line.</p>
         <label className="budget">Available space <input inputMode="numeric" value={space} maxLength={7}
           aria-invalid={budget<minimum||budget>9007199n} onChange={e=>setSpace(e.target.value)}/> GB</label>
         {budget>=minimum && budget<=9007199n ?
-          <CopyValue label="verification commands" text={["cargo run --locked -- init",register,verify].join("\n")}/> :
+          <CopyValue label="verification commands" text={["weight-index init",register,verify].join("\n")}/> :
           <p role="alert">Enter a whole number from {String(minimum)} to 9,007,199 GB.</p>}
         <p>After the checks pass, refresh the registry to see the count. Keep your private key safe and renew proofs within 30 days.</p>
       </>}

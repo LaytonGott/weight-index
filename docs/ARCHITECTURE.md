@@ -382,3 +382,9 @@ Check the database deadline against the local clock before reading a sample. Sen
 
 - Both `pnpm test` and `cargo test` consume `fixtures/range-proof.json`. Synthetic file byte i is i modulo 251, starting at zero. The expected digests were computed independently with .NET SHA-256 on the decoded nonce followed by the selected bytes. Invalid tuples are [size, offset, length].
 - Lifecycle checks must also cover unavailable references, expiry, replay, wrong node, sealed snapshots and checksum provenance. See the roadmap for implementation status.
+
+### Catalog sync and distribution
+
+The organization sync queries 13 publisher namespaces, ranks safetensors candidates by activity, interleaves publishers and fills up to 175 pins. It checks publisher identity, size, format and adapter exclusions. Existing sealed pins stay intact. When metadata lacks a declaration, consult the pinned README frontmatter. A separate DeepSeek model agreement never inherits a code license. Missing private license labels may be supplemented at model level without enabling retrieval.
+
+GET /catalog.jsonl returns one public current revision per line, ordered by repository, with decimal sizes, SHA-256 or null per file, commit, snapshot ID, license and aggregate proof count. CDN lifetime is ten minutes. No node identities or mutable retrieval links are exported. GET /agent-setup.txt provides setup instructions. The v0.1.0 release builds five targets in read-only jobs. Only publishing receives contents write access. Review workflow changes independently and update the release policy digest. Linux uses musl, Windows links the static CRT, and macOS uses system libraries.

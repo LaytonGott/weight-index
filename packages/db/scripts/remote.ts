@@ -17,7 +17,18 @@ type Pin = {repo:string; commit:string};
 type Source = Pick<ModelFile,"path"|"sizeBytes"|"isLfs"|"gitBlobSha1"|"sha256">;
 
 // Only the private operator connects to HF. Never forward credentials to signed CDN URLs.
-export async function originBytes(pin:Pin,file:Source,offset?:number) {
+let resumeAt=0;
+export async function originBytes(pin:Pin,file:Source,offset?:number):Promise<Buffer> {
+  for(let retry=0;retry<6;retry++){
+    while(resumeAt>Date.now())await new Promise(resolve=>setTimeout(resolve,resumeAt-Date.now()));
+    try{return await fetchBytes(pin,file,offset);}
+    catch(error){
+      if(!(error instanceof OriginError && error.message==="HTTP 429"))throw error;
+    }
+  }
+  throw new OriginError("Rate limit still active");
+}
+async function fetchBytes(pin:Pin,file:Source,offset?:number) {
   const size = file.sizeBytes;
   const length = offset === undefined ? size : Math.min(4096,size);
   if (!/^[\w-][\w.-]*\/[\w-][\w.-]*$/.test(pin.repo) || !/^[a-f0-9]{40}$/.test(pin.commit) ||
@@ -34,6 +45,10 @@ export async function originBytes(pin:Pin,file:Source,offset?:number) {
     if(offset!==undefined) headers.Range="bytes="+offset+"-"+end;
     const r=await fetch(url,{headers,signal,redirect:"manual"});
     try {
+      if(r.status===429){
+        const seconds=Number(r.headers.get("retry-after")??r.headers.get("ratelimit")?.match(/;t=(\d+)/)?.[1]??300);
+        resumeAt=Math.max(resumeAt,Date.now()+1000*(Number.isFinite(seconds)?Math.max(5,seconds+2):300));
+      }
       if (r.status===401 || r.status===403) throw new OriginError("Access denied");
       if (!r.ok && ![301,302,303,307,308].includes(r.status)) throw new OriginError("HTTP "+r.status);
       if (!hop && file.isLfs) {

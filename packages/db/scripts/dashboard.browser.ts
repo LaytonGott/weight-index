@@ -18,6 +18,7 @@ const swarm = "a".repeat(64);
 const sha = (b: Buffer) => createHash("sha256").update(b).digest("hex");
 
 test("coverage splits zero, partial and healthy counts and rejects inconsistent totals", () => {
+  assert.equal(bytes("2405600000000"),"2.4 TB");
   const source = { models:16, models_preserved:1, models_at_risk:16,
     snapshots_with_zero_verified_backups:15, verified_bytes:"3476072887",
     verified_backups:1, active_seeders:0, generated_at:new Date().toISOString() };
@@ -276,9 +277,9 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
         await button("Copy snapshot ID").click();
         const id = await page.evaluate(() => navigator.clipboard.readText());
         assert.match(id,/^[a-f0-9-]{36}$/);
-        assert.equal(download,"hf download Example/Shared --revision "+"b".repeat(40)+" --local-dir ../model-"+id);
-        assert.equal(command.replaceAll("\r\n","\n"),["cargo run --locked -- init","cargo run --locked -- register --registry "+origin+" --bytes 75000000000",
-          "cargo run --locked -- verify --registry "+origin+" --snapshot "+id+" --root ../model-"+id].join("\n"));
+        assert.equal(download,"hf download Example/Shared --revision "+"b".repeat(40)+" --local-dir ./model-"+id);
+        assert.equal(command.replaceAll("\r\n","\n"),["weight-index init","weight-index register --registry "+origin+" --bytes 75000000000",
+          "weight-index verify --registry "+origin+" --snapshot "+id+" --root ./model-"+id].join("\n"));
         await file.focus();
         await page.keyboard.press("Enter");
         await text(checksum);

@@ -40,7 +40,7 @@ Migration 0009 requires a dedicated Postgres cluster and a migration account wit
 
 Use migrations so the database installs the snapshot and challenge triggers. Give the importer only the table privileges it needs. Keep schema ownership and migration privileges separate. Runtime roles must have no DDL or TRUNCATE privileges. Reserve supplemental checksum inserts for the trusted verifier.
 
-The [seed list](packages/db/scripts/models.json) covers 16 models from Qwen, DeepSeek, Llama, Mistral, Gemma and Liquid AI. Country codes describe publishers. The importer calls the public Hugging Face revision API with `blobs=true` to get the main commit, model card license metadata and complete file manifest together. The private importer fetches ordinary Git files to verify their blob identities and compute supplemental SHA-256 values. Use HF_TOKEN for gated repositories you can access.
+The importer discovers canonical safetensors models across 13 official publishers. Existing pins are retained. Use `pnpm ingest:hf --metadata-only` followed by `pnpm bank:remote --missing 2` for a batched sync. Country codes describe publishers. The importer calls the public Hugging Face revision API with `blobs=true` to get the main commit, model card license metadata and complete file manifest together. The private importer fetches ordinary Git files to verify their blob identities and compute supplemental SHA-256 values. Use HF_TOKEN for gated repositories you can access.
 
 Metadata and supplemental checksums use separate transactions per model. A new commit creates a sealed snapshot. Reruns update model metadata and skip sealed revisions. A failed model leaves no partial import. The command continues and exits nonzero if any model failed. Rerun after transient failures.
 
@@ -51,9 +51,9 @@ LFS pointers supply SHA-256. Ordinary Git files keep their original blob SHA-1. 
 After migrations, start the web app with `DATABASE_URL` and `REGISTRY_ORIGIN` set in its process environment. For local development use `http://127.0.0.1:3000` as the origin. Use HTTPS elsewhere. Run these commands in a second terminal.
 
 ```sh
-cargo run --locked -- init
-cargo run --locked -- register --registry http://127.0.0.1:3000 --bytes 5000000000
-cargo run --locked -- capacity --registry http://127.0.0.1:3000 --bytes 0
+weight-index init
+weight-index register --registry http://127.0.0.1:3000 --bytes 5000000000
+weight-index capacity --registry http://127.0.0.1:3000 --bytes 0
 ```
 
 The example registers a 5 GB budget, then pauses new assignments. A budget is a declaration. No storage is allocated or verified by registration.
@@ -65,9 +65,9 @@ The private identity defaults to `.weight-index.key` in your home directory. Use
 After registration, keep a positive storage budget. Run the following commands with the same key. Choose a snapshot from the recommendations. Use the returned reservation UUID to release it if your plans change.
 
 ```sh
-cargo run --locked -- recommend --registry http://127.0.0.1:3000
-cargo run --locked -- reserve --registry http://127.0.0.1:3000 --snapshot <snapshot-uuid>
-cargo run --locked -- release --registry http://127.0.0.1:3000 --reservation <reservation-uuid>
+weight-index recommend --registry http://127.0.0.1:3000
+weight-index reserve --registry http://127.0.0.1:3000 --snapshot <snapshot-uuid>
+weight-index release --registry http://127.0.0.1:3000 --reservation <reservation-uuid>
 ```
 
 A reservation sets aside space in your declared budget for 48 hours. It does not allocate disk space, fetch files, grant redistribution rights or count as verification. Check the publisher's terms yourself. Run `recommend` again to see outstanding plans. Reducing capacity below the committed amount cancels outstanding reservations. You can also verify a copy without reserving it.
@@ -77,7 +77,7 @@ A reservation sets aside space in your declared budget for 48 hours. It does not
 Use a registered key with enough capacity and a trusted registry. Choose a current snapshot UUID from `/api/models`. Put only that revision's files in a dedicated, read-only directory. Keep keys and personal files elsewhere. The CLI needs a trusted SHA-256 for every file and an available challenge for each nonempty file.
 
 ```sh
-cargo run --locked -- verify --registry http://127.0.0.1:3000 --snapshot <snapshot-uuid> --root <directory>
+weight-index verify --registry http://127.0.0.1:3000 --snapshot <snapshot-uuid> --root <directory>
 ```
 
 One run streams the entire local snapshot through SHA-256 before requesting any challenges. It sends file IDs and signed answers, never file bytes or local paths. Do not move or edit the files during verification. Symlinks, junctions and hard links are rejected. Use a local disk with stable file IDs and change timestamps.
@@ -89,9 +89,9 @@ For bounded renewals add `--cycles 3 --interval-hours 504`. This runs once now a
 Your profile starts private. From a registered node, check your setting, publish future proofs or hide your profile with the corresponding command. Replace the loopback origin when using a trusted remote registry.
 
 ```sh
-cargo run --locked -- profile status --registry http://127.0.0.1:3000
-cargo run --locked -- profile publish --registry http://127.0.0.1:3000
-cargo run --locked -- profile hide --registry http://127.0.0.1:3000
+weight-index profile status --registry http://127.0.0.1:3000
+weight-index profile publish --registry http://127.0.0.1:3000
+weight-index profile hide --registry http://127.0.0.1:3000
 ```
 
 Publishing links a random ID to the repositories you verify and the UTC dates of your proofs. All required file challenges must start after you opt in. Open **Recent activity** on the dashboard and select a contributor to see up to 20 current backups. The panel refreshes every 30 seconds while visible. Hiding removes public attribution on the next read. Others may have saved earlier results. Publishing again starts with a different ID. Similar model choices and dates could link it to the old ID. Status checks use one signed request. Publishing or hiding uses two. Profile visibility never changes preservation counts.
@@ -103,8 +103,8 @@ Seeding is optional. A public DHT exposes your network address to other peers. C
 After verifying the entire snapshot, report only a complete seed that is already running. Match the full v2 infohash shown by your external client to the current catalog entry.
 
 ```sh
-cargo run --locked -- report-seeding --registry http://127.0.0.1:3000 --snapshot <snapshot-uuid> --infohash <64-lowercase-hex>
-cargo run --locked -- stop-seeding --registry http://127.0.0.1:3000 --snapshot <snapshot-uuid>
+weight-index report-seeding --registry http://127.0.0.1:3000 --snapshot <snapshot-uuid> --infohash <64-lowercase-hex>
+weight-index stop-seeding --registry http://127.0.0.1:3000 --snapshot <snapshot-uuid>
 ```
 
 Reports expire after one hour. Renew only while sharing. Withdraw the report and stop the external client separately when finished. Counts reflect current reports by verified keys. They cannot confirm network reachability.
@@ -163,3 +163,12 @@ weight-index advertise-mirror --registry <origin> --snapshot <uuid> --url <publi
 Pull needs no node key. It contacts verified public mirrors directly and checks each SHA-256. Retry interrupted transfers with the same directory. With no mirror it prints a pinned publisher command and any available tracker-free magnet, then exits without downloading. Run a BitTorrent client only if you choose to share your address with peers.
 
 Advertising requires a registered key and explicit permission to redistribute. Mirror operators must serve the exact manifest paths relative to the directory. An independent verifier must approve the bytes before the address appears. See [community retrieval](docs/ARCHITECTURE.md#community-retrieval).
+
+## Public catalog and installers
+
+Download a checksum-bearing catalog with `curl -fsS https://weight-index-sandy.vercel.app/catalog.jsonl -o catalog.jsonl`. For setup with a coding agent, read [agent-setup.txt](https://weight-index-sandy.vercel.app/agent-setup.txt).
+
+Inspect installers before running them. They check the selected release artifact against SHA256SUMS.txt. Trust in that file depends on the GitHub release account.
+
+- macOS or Linux: `curl -fsSL https://weight-index-sandy.vercel.app/install.sh | sh`
+- Windows: `Invoke-RestMethod https://weight-index-sandy.vercel.app/install.ps1 | Invoke-Expression`

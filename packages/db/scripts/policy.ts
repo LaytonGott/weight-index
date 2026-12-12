@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { parse } from "yaml";
 import { z } from "zod";
@@ -5,6 +6,7 @@ import { generateDrizzleJson } from "drizzle-kit/api";
 import { installContent, installPath, workspace } from "./preflight";
 import * as schema from "../schema";
 
+const release=".github/workflows/release.yml";
 const workflow = ".github/workflows/ci.yml";
 export const migrations = "packages/db/migrations/";
 const journal = migrations+"meta/_journal.json";
@@ -45,6 +47,7 @@ export function checkWorkflow(source:string) {
 
 // Canonical thin adapters. Keep disclosure and authorization in the reviewed DB handlers.
 const routes = new Map<string,string>();
+routes.set("apps/web/app/catalog.jsonl/route.ts","import { handleExport } from \"@weight-index/db/catalog\";\nexport const runtime = \"nodejs\";\nexport const dynamic = \"force-dynamic\";\nexport function GET() { return handleExport(); }\n");
 function route(path:string,method:"GET"|"POST",module:string,handler:string,arg?:string) {
   const extra = module==="catalog" ? 'export const dynamic = "force-dynamic";' : "";
   routes.set("apps/web/app/api/"+path+"/route.ts",`import { ${handler} } from "@weight-index/db/${module}";
@@ -68,7 +71,7 @@ export function checkPath(path:string) {
     throw new Error("Forbidden artifact");
   if (/(^|\/)(package-lock\.json|yarn\.lock|npm-shrinkwrap\.json|bun\.lockb?)$/i.test(path))
     throw new Error("Non-pnpm lockfile");
-  if (path.startsWith(".github/workflows/") && path!==workflow) throw new Error("Unreviewed workflow");
+  if (path.startsWith(".github/workflows/") && path!==workflow && path!==release) throw new Error("Unreviewed workflow");
   if (/^apps\/web\/(?:src\/)?(?:pages\/|next\.config\.|.*\/route\.[cm]?[jt]sx?$|(?:proxy|middleware)\.)/.test(path) && !routes.has(path))
     throw new Error("Unreviewed route");
 }
@@ -156,6 +159,9 @@ export function checkRepo(files:Map<string,string>,previous?:Map<string,string>)
     if(!files.has(path)) throw new Error("Required file missing: "+path);
   installContent(workspace,files.get(workspace)!);
   checkWorkflow(files.get(workflow)!);
+  const releaseSource=files.get(release);
+  if(!releaseSource || createHash("sha256").update(releaseSource).digest("hex")!=="c968c4ba44e38555aa94bf41115a08d51240bed12ac7c84fa9fab75f5542f55d")
+    throw Error("Release workflow requires independent review");
   for(const [path,content] of files) {
     checkPath(path);
     if (/(^|\/)package\.json$/.test(path)) checkScripts(path,content);

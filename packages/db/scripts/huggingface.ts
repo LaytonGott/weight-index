@@ -2,6 +2,7 @@ import { eq, sql } from "drizzle-orm";
 import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
 import { z } from "zod";
 import { modelFiles, models, modelSnapshots, type Model } from "../schema";
+import { parse } from "yaml";
 import seed from "./models.json";
 
 const repoId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]*\/[A-Za-z0-9][A-Za-z0-9._-]*$/);
@@ -85,16 +86,30 @@ export function parseRevision(entry: typeof seeds[number], payload: unknown) {
   };
 }
 
-export async function fetchRevision(entry: typeof seeds[number]) {
+export async function fetchRevision(entry: typeof seeds[number], pin?:string) {
   // blobs=true includes the recursive file list and LFS pointers for this exact SHA.
   const repo = repoId.parse(entry.repo);
+  const ref=pin?sha1.parse(pin):"main";
   const response = await fetch(
-    `https://huggingface.co/api/models/${repo}/revision/main?blobs=true`,
+    `https://huggingface.co/api/models/${repo}/revision/${ref}?blobs=true`,
     { redirect: "error", signal: AbortSignal.timeout(30_000),
       headers:process.env.HF_TOKEN ? {Authorization:"Bearer "+process.env.HF_TOKEN} : {} },
   );
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
-  return parseRevision(entry, await response.json());
+  const data=revision.parse(await response.json());
+  if(data.id!==repo || (pin && data.sha!==pin))throw Error("Mismatched publisher");
+  if(data.cardData?.license==null && !data.tags?.some(tag=>tag.startsWith("license:")) &&
+    data.siblings.some(f=>f.rfilename==="README.md" && !f.lfs && f.size<1048576)){
+    const readme=await fetch("https://huggingface.co/"+repo+"/raw/"+data.sha+"/README.md",
+      {redirect:"error",signal:AbortSignal.timeout(15000),headers:process.env.HF_TOKEN?{Authorization:"Bearer "+process.env.HF_TOKEN}:{}});
+    if(readme.ok){
+      const text=await readme.text();
+      const front=/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text);
+      if(front)data.cardData=z.object({license:z.unknown().optional(),license_name:z.unknown().optional()}).parse(parse(front[1]!,{maxAliasCount:0}));
+      else if(repo.startsWith("deepseek-ai/") && text.includes("(LICENSE-MODEL)"))data.cardData={license:"deepseek"};
+    }
+  }
+  return parseRevision(entry,data);
 }
 
 export async function saveRevision<T extends PgQueryResultHKT>(

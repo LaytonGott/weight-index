@@ -244,7 +244,7 @@ test("pool checks the actual login and rejects elevation before the first query"
       "GRANT UPDATE(status) ON nodes TO weight_index_app",
       "GRANT UPDATE(ed25519_public_key) ON nodes TO test_web",
       "GRANT DELETE ON verification_challenges TO weight_index_app",
-      ...["profile_settings","file_checksums","models","node_backups","model_snapshots",
+      ...["snapshot_mirrors","profile_settings","file_checksums","models","node_backups","model_snapshots",
         "model_files","reservations","seeding_leases"].flatMap(table=>
           ["INSERT","UPDATE","DELETE"].map(op=>"GRANT "+op+" ON "+table+" TO weight_index_app")),
     ]) {

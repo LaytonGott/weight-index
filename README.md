@@ -150,3 +150,16 @@ The browser test builds the production bundle first. It starts the built app on 
 Tests use PGlite for isolated fixtures and a temporary native Postgres 17 cluster for concurrent writes. Run as a non-root user with loopback available. The native fixture chooses a free local port and random password. To also check live Hugging Face metadata and reimport each revision in memory, run `pnpm --filter @weight-index/db exec tsx scripts/check-live.ts`. Neither check uses your configured database.
 
 After a schema change, run `pnpm db:generate`, review the migration and test it. See [AGENTS.md](AGENTS.md) for contribution rules.
+
+## Retrieve an eligible snapshot
+
+Use a private, dedicated output directory. Install the CLI with `cargo install --locked --path cli`.
+
+```sh
+weight-index pull --registry <origin> --snapshot <uuid> --out <directory>
+weight-index advertise-mirror --registry <origin> --snapshot <uuid> --url <public-https-directory>
+```
+
+Pull needs no node key. It contacts verified public mirrors directly and checks each SHA-256. Retry interrupted transfers with the same directory. With no mirror it prints a pinned publisher command and any available tracker-free magnet, then exits without downloading. Run a BitTorrent client only if you choose to share your address with peers.
+
+Advertising requires a registered key and explicit permission to redistribute. Mirror operators must serve the exact manifest paths relative to the directory. An independent verifier must approve the bytes before the address appears. See [community retrieval](docs/ARCHITECTURE.md#community-retrieval).

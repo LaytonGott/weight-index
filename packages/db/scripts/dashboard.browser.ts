@@ -253,11 +253,14 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
         const checksum = sha(Buffer.alloc(4096,7));
         const file = dialog.locator(".manifest summary").first();
         await file.waitFor();
-        assert.equal(await dialog.locator("code:visible").count(),3);
+        assert.equal(await dialog.locator("code:visible").count(),4);
         await capture("details");
         await focused("Close");
         await page.keyboard.press("Tab");
-        await focused("Copy download command");
+        await focused("Copy pull command");
+        await page.keyboard.press("Enter");
+        assert.match(await page.evaluate(()=>navigator.clipboard.readText()),/^weight-index pull --registry .* --snapshot [a-f0-9-]+ --out /);
+        await button("Copy download command").focus();
         await page.keyboard.press("Enter");
         const download = await page.evaluate(() => navigator.clipboard.readText());
         assert.ok(await dialog.evaluate(el => el.contains(document.activeElement)));
@@ -293,7 +296,7 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
         await pg.pool.query("GRANT SELECT ON models TO weight_index_app");
         await pg.pool.query("UPDATE models SET redistribution_allowed=false WHERE hf_repo_id='Example/Shared'");
         await button("Copy magnet").click();
-        await text("Retrieval unavailable for this revision.");
+        await text("No BitTorrent magnet available.");
         assert.equal(await page.evaluate(() => navigator.clipboard.readText()),"untouched");
         assert.equal(await button("Copy magnet").count(),0);
         assert.doesNotMatch(await page.content(),/magnet:\?|bt_v2_infohash|expected_digest|ed25519_public_key/);
@@ -302,7 +305,8 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
         assert.ok(await row.evaluate(el => document.activeElement === el));
         await button("Healthy").click();
         await button("Restricted, Example/Restricted").click();
-        await text("Retrieval unavailable for this revision.");
+        await text("Verification only. Direct mirrors disabled by model license.");
+        assert.equal(await button("Copy pull command").count(),0);
         assert.equal(await button("Copy magnet").count(),0);
         await button("Close").click();
         await button("Critical").click();
@@ -377,10 +381,10 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
           assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth));
           await button("Close").click();
           await button("Shared, Example/Shared").click();
-          await text("Retrieval unavailable for this revision.");
+          await text("Verification only. Direct mirrors disabled by model license.");
           await capture("details-"+width);
           assert.equal(await dialog.locator(".segments").evaluate(el => el.getBoundingClientRect().width),28);
-          await button("Copy download command").waitFor();
+          assert.equal(await button("Copy download command").count(),0);
           await button("Copy verification commands").waitFor();
           assert.ok(await dialog.locator(".panel-body").evaluate(el => el.scrollWidth <= el.clientWidth));
           await button("Copy commit").waitFor();
@@ -406,7 +410,7 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
           siblings:[{rfilename:"file",size:1,blobId:"d".repeat(40),lfs:{size:1,sha256:sha(Buffer.from("x"))}}],
         }));
         await button("Copy magnet").click();
-        await text("Retrieval unavailable for this revision.");
+        await text("No BitTorrent magnet available.");
         assert.equal(await page.evaluate(() => navigator.clipboard.readText()),"untouched");
         await button("Close").click();
         await row.click();

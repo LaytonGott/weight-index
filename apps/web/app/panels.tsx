@@ -143,7 +143,7 @@ function Retrieval({ pin }: { pin: Model }) {
   }
   return <section className="retrieval">
     {pin.seeders === undefined || status === "revoked"
-      ? <p role="status">Retrieval unavailable for this revision.</p>
+      ? <p role="status">No BitTorrent magnet available.</p>
       : <>
         <p><span className="mono">{pin.seeders}</span> active {pin.seeders === 1 ? "seeder" : "seeders"} reported. Reachability is unconfirmed. Check the publisher terms. Using a public DHT reveals your network address to peers.</p>
         <button className="secondary" onClick={copy} disabled={status === "pending"}><Magnet size={16}/>Copy magnet</button>
@@ -220,12 +220,24 @@ export function Details({ pin }: { pin: Model }) {
       {!pin.bank_ready && <p role="status">{pin.files_missing_sha256 ?
         "Waiting for "+pin.files_missing_sha256+" trusted "+(pin.files_missing_sha256===1?"checksum.":"checksums.") :
         "Verification is paused until new challenges are available."}</p>}
-      <h3>1. Download from Hugging Face</h3>
+      {pin.eligible && origin ? <>
+        <h3>Download / Retrieve</h3>
+        <p>Pull checks each file against this revision. Mirrors see your network address.</p>
+        <CopyValue label="pull command" text={"weight-index pull --registry "+origin+" --snapshot "+pin.id+" --out "+folder}/>
+        {pin.mirrors.length ? <><h4>Verified HTTPS mirrors</h4>
+          {pin.mirrors.map(base=><CopyValue key={base} label="mirror URL" text={base}/>)}</> :
+          <p>No verified HTTPS mirrors yet. Use the publisher command below.</p>}
+        <Retrieval pin={pin}/>
+      </> : <strong className="private-copy">Verification only. Direct mirrors disabled by model license.</strong>}
+      {pin.eligible && <>
+      <h3>Download from Hugging Face</h3>
       <p>Check the license and request access if needed. Install Rust and the Hugging Face CLI. Run these commands from a checkout of LaytonGott/weight-index.</p>
       <CopyValue label="download command" text={"hf download "+pin.repo+" --revision "+pin.hf_commit_sha+" --local-dir "+folder}/>
+      </>}
       <h4>Pinned commit</h4>
       <CopyValue text={pin.hf_commit_sha} label="commit"/>
-      <h3>2. Verify your copy</h3>
+      <h3>Verify your copy</h3>
+      {!pin.eligible && <p>Use your own authorized copy of this commit. From the weight-index repository, replace the path after <code>--root</code> with your local folder.</p>}
       {pin.files_missing_sha256 || !pin.bank_ready ? <p>This revision cannot count toward the board yet. Wait for verification before setting up a new copy.</p> :
         !origin ? <p>Use HTTPS for CLI instructions.</p> : <>
         <p>Keep the downloaded folder read-only. New contributors run all three commands once. Already registered? Run only the last line.</p>
@@ -240,7 +252,6 @@ export function Details({ pin }: { pin: Model }) {
       <p className="hint">Select a file to view or copy its SHA-256.</p>
       <Files pin={pin}/>
       <Revision pin={pin}/>
-      <Retrieval pin={pin}/>
     </div>
   </>;
 }

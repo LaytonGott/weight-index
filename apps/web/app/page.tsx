@@ -232,8 +232,8 @@ export default function Home() {
         pending={!result} refresh={()=>refresh(v=>v+1)} select={show}/>
       <footer>
         <Network data={result?.data}/>
-        <h2>Recovery, privacy and verification</h2>
-        <p><strong>After a takedown</strong> weight-index shows which pinned revisions community members recently verified on their drives. This ledger coordinates backups. It hosts no files. Recovery depends on a holder choosing to share where the license and law allow.</p>
+        <h2>How recovery works</h2>
+        <p><strong>After a takedown</strong> weight-index shows which pinned revisions community members recently verified on their drives. This ledger coordinates backups. It hosts no files. Private NAS owners can verify cold storage without sharing. For eligible models, volunteers can offer independently checked HTTPS mirrors or opt into BitTorrent. Downloads go directly to those sources. Recovery still depends on a reachable copy.</p>
         <p><strong>Privacy</strong> Verification never joins a public BitTorrent swarm or exposes your IP to peers. Seeding is optional and can reveal your IP. Your public profile is off by default.</p>
         <p><strong>Proof of backup</strong> The Rust CLI checks local files against their hashes. Each key must pass a random byte-range challenge for every nonempty file within 30 days. These samples cannot guarantee separate drives, permanent availability or recovery.</p>
         <button onClick={() => show("guide")}>About verification</button></footer>

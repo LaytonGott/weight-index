@@ -2,7 +2,7 @@
  * weight-index database schema (Drizzle ORM, Postgres).
  *
  * Hard rules this schema enforces (see AGENTS.md and docs/ARCHITECTURE.md):
- * - Metadata only. No column may hold weight bytes, download URLs or peer addresses.
+ * - Metadata only. No column may hold weight bytes, signed URLs or peer addresses.
  * - No PII. Nodes are a GitHub handle or an Ed25519 public key, nothing else.
  * - No invented checksums. sha256 is NULL unless it came from a trusted source.
  * - Fail closed. A challenge cannot be issued, passed or failed without a trusted
@@ -517,3 +517,17 @@ export type NodeBackup = typeof nodeBackups.$inferSelect;
 export type NewNodeBackup = typeof nodeBackups.$inferInsert;
 export type VerificationChallenge = typeof verificationChallenges.$inferSelect;
 export type NewVerificationChallenge = typeof verificationChallenges.$inferInsert;
+
+export const snapshotMirrors = pgTable("snapshot_mirrors", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  snapshotId: uuid("snapshot_id").notNull().references(()=>modelSnapshots.id),
+  nodeId: uuid("node_id").notNull().references(()=>nodes.id),
+  mirrorUrl: text("mirror_url").notNull(),
+  providerLabel: text("provider_label"),
+  verifiedAt: timestamp("verified_at",{withTimezone:true}),
+  status: text("status").notNull().default("pending"),
+},t=>[
+  uniqueIndex("mirror_owner_pin").on(t.snapshotId,t.nodeId),
+  check("mirror_state",sql`(${t.status}='active' AND ${t.verifiedAt} IS NOT NULL) OR (${t.status}='pending' AND ${t.verifiedAt} IS NULL)`),
+  check("mirror_public",sql`length(${t.mirrorUrl})<=512 AND ${t.mirrorUrl} ~ '^https:[/]{2}([a-z0-9-]+[.])+[a-z]{2,63}(/[A-Za-z0-9_-][A-Za-z0-9._~-]*)*/$' AND (${t.providerLabel} IS NULL OR ${t.providerLabel} ~ '^[A-Za-z0-9 _.-]{1,48}$')`),
+]);

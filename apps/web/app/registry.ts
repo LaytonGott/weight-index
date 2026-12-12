@@ -25,6 +25,7 @@ const snapshot = z.object({
   id: z.uuid(), hf_commit_sha: z.string().regex(/^[a-f0-9]{40}$/), sealed_at: z.iso.datetime(),
   total_bytes: size, file_count: count, files_missing_sha256: count, bank_ready:z.boolean().default(false), verified_backup_count: count,
   license_type: z.string(), license_name: z.string().nullable(),
+  mirrors:z.array(z.string().url().startsWith("https:")).max(8).optional(),
   active_seeders: count.optional(), bt_v2_infohash: hash.optional(), magnet: z.string().optional(),
 });
 const model = z.object({
@@ -53,7 +54,10 @@ export const catalog = response.transform(page => ({
   models: page.models.map(m => {
     const { id, hf_commit_sha, file_count, files_missing_sha256, bank_ready, verified_backup_count,
       license_name, total_bytes, active_seeders } = m.snapshots[0];
-    return { id, hf_commit_sha, file_count, files_missing_sha256, bank_ready, verified_backup_count,
+    const snap=m.snapshots[0];
+    const eligible=m.redistribution_allowed && snap.license_type===m.license_type &&
+      !!license_name && licenses.get(snap.license_type)===license_name.toLowerCase();
+    return { eligible, mirrors:eligible?snap.mirrors??[]:[], id, hf_commit_sha, file_count, files_missing_sha256, bank_ready, verified_backup_count,
       license_name, total_bytes, seeders: retrieval(m) ? active_seeders : undefined,
       repo: m.hf_repo_id, title: m.display_name, publisher: m.publisher, risk: m.risk };
   }),

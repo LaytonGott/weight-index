@@ -299,3 +299,5 @@ dialog code { font-size:12px; line-height:1.65; white-space:pre-wrap; user-selec
   td { font-size:11px; }
   .filters span { margin-left:3px; }
 }
+
+.private-copy { display:block; color:var(--ink-2); margin:16px 0; font-size:14px; }

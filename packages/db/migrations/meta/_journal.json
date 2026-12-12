@@ -176,6 +176,13 @@
       "when": 1797111786628,
       "tag": "0024_public_bank_readiness",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1797114342779,
+      "tag": "0025_snapshot_mirrors",
+      "breakpoints": true
     }
   ]
 }

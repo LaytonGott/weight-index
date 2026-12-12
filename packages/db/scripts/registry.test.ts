@@ -100,7 +100,7 @@ test("swarm metadata and opt-ins are bound to the eligible sealed revision", asy
   assert.equal(live,0);
   assert.equal(publicRetrieval(model,snapshot,live).active_seeders,0);
   assert.deepEqual(publicRetrieval(model, snapshot, 1), {
-    bt_v2_infohash: hash, magnet: "magnet:?xt=urn:btmh:1220" + hash, active_seeders: 1,
+    bt_v2_infohash: hash, magnet_uri:"magnet:?xt=urn:btmh:1220"+hash, magnet: "magnet:?xt=urn:btmh:1220" + hash, active_seeders: 1,
   });
   assert.deepEqual(publicRetrieval({ ...model, redistributionAllowed: false }, snapshot, live), {});
   assert.deepEqual(publicRetrieval(model, { ...snapshot, sealedAt: null }, live), {});

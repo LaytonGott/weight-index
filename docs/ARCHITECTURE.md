@@ -20,7 +20,7 @@ It is a ledger, not a mirror. See the hard rules in `AGENTS.md`.
 
 - Hosting, caching, serving, proxying or relaying weight bytes.
 - Central trackers, peer lists, registry participation in DHT or swarms, torrent file hosting, web seeds and IPFS pins.
-- Any PII: emails, real names, IP addresses, locations, user agents, hostnames.
+- Any PII: emails, real names, IP addresses, locations, user agents, private hostnames. Advertised public mirror domains are permitted.
 
 ## Repository layout
 
@@ -324,7 +324,17 @@ Filter with `snapshot_id` for one current UUID, `q` for a case-insensitive liter
 }
 ```
 
-The single current snapshot may also include `bt_v2_infohash`, `magnet` and `active_seeders` through the shared retrieval projection. Omit all three if the gate fails. Never expose direct file URLs, node identities or remaining challenge inventory.
+The single current snapshot may also include `bt_v2_infohash`, `magnet` and `active_seeders` through the shared retrieval projection. Omit all three if the gate fails. Never expose private addresses, node identities or remaining challenge inventory.
+
+### Community retrieval
+
+GET /api/models/{model UUID} returns the same projected object as the list. Eligible snapshots include mirrors (up to eight verified HTTPS directory URLs) and, only with a published BEP-52 hash, magnet_uri as an alias of magnet. No mirror or magnet fields are returned for restricted, gated, custom or mismatched licenses. LFM 1.0 remains verification-only. API responses are uncached. The UI may copy a freshly checked magnet on explicit request.
+
+POST /api/mirrors requires the existing v2 signature, replay and quota checks. Send snapshot_id, mirror_url and optional provider_label. Only advertise a public directory you control. No credentials, private hosts, query strings or redirects. HTTP 202 means pending. A new submission replaces the key's previous advertisement for this snapshot and invalidates verification. Unsupported pins return 409. The web role can submit via advertise_mirror and read active_mirrors. It cannot see the queue or publish a mirror.
+
+Run pnpm mirror:verify <advertisement-uuid> only on a separate trusted verifier workstation with the verifier database login. Select pending IDs from snapshot_mirrors. It streams every file over HTTPS to a local digest, checks lengths and pinned SHA-256 values, and rechecks the current pin and ad identity before publishing. Recheck within seven days. The verifier and pull client require public IPv4 and reject redirects. Never run the verifier on Vercel or Neon.
+
+pull ranks mirrors using a 64 KiB probe and retries in order. Use an isolated output directory with no concurrent writers. Network interruptions retain partial files. A successful command means all files passed local SHA-256 verification. HTTP sources see the requesting IP. No peers are contacted automatically. Registration and challenges still require a registry connection.
 
 ### GET /api/manifest
 

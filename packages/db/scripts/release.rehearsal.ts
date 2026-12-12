@@ -131,6 +131,7 @@ test("production bundle, compiled CLI, offline verifier and 100k-proof upgrade",
     t.diagnostic(JSON.stringify(await measurePlans(pool)));
     await publish();
     assert.equal((await snap()).magnet,"magnet:?xt=urn:btmh:1220"+vector.infohash);
+    assert.equal((await snap()).magnet_uri,(await snap()).magnet);
     assert.ok((await command("recommend")).includes(id));
     assert.match(await command("reserve","--snapshot",id),/^Reservation /);
     assert.equal((await get("stats")).verified_bytes,"8000");

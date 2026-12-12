@@ -38,7 +38,7 @@ pub struct Options {
 }
 
 impl Registry<'_> {
-    fn manifest(&self, id: &str) -> Result<Vec<ManifestFile>> {
+    pub(crate) fn manifest(&self, id: &str) -> Result<Vec<ManifestFile>> {
         #[derive(Deserialize)]
         struct Catalog {
             models: Vec<Model>,

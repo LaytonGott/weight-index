@@ -20,7 +20,7 @@ const webGrants = [
   "EXECUTE issue_challenge(text,uuid)", "EXECUTE lock_challenge(text,uuid)",
   "EXECUTE finish_challenge(text,uuid,text,boolean)", "EXECUTE assignment(text,text,uuid)",
   "EXECUTE seeding_report(text,uuid,text)", "EXECUTE profile_setting(text,uuid,boolean)",
-  "EXECUTE recent_activity(uuid)",
+  "EXECUTE recent_activity(uuid)", "SELECT active_mirrors", "EXECUTE advertise_mirror(text,uuid,text,text)",
 ];
 
 export async function checkWebRole(client:ClientBase) {

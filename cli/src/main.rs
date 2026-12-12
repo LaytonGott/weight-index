@@ -3,6 +3,7 @@ mod client;
 mod identity;
 mod local;
 mod profile;
+mod pull;
 mod seeding;
 mod verify;
 
@@ -24,6 +25,17 @@ struct Cli {
 enum Command {
     /// Create a new identity without overwriting an existing key.
     Init,
+    /// Retrieve directly from verified public HTTPS mirrors. No signing key needed.
+    Pull(pull::Options),
+    /// Submit a public HTTPS directory for independent verification.
+    AdvertiseMirror {
+        #[arg(long)]
+        registry: String,
+        #[arg(long)]
+        snapshot: String,
+        #[arg(long)]
+        url: String,
+    },
     /// Register this public key and its storage budget.
     Register(Budget),
     /// Change the budget. Use zero to pause new assignments.
@@ -86,12 +98,34 @@ struct Budget {
 }
 
 fn run(cli: Cli) -> Result<(), &'static str> {
+    if let Command::Pull(options) = cli.command {
+        return pull::run(options);
+    }
     let key_path = cli
         .key
         .or_else(|| std::env::home_dir().map(|home| home.join(".weight-index.key")))
         .ok_or("No home directory. Specify --key.")?;
     let load = || identity::load(&key_path).map_err(|_| "Cannot load private key.");
     let (path, budget, expected) = match cli.command {
+        Command::Pull(_) => unreachable!(),
+        Command::AdvertiseMirror {
+            registry,
+            snapshot,
+            url,
+        } => {
+            if !weight_index::catalog::valid_id(&snapshot) {
+                return Err("Invalid snapshot.");
+            }
+            let response = Registry::new(&registry, &load()?)?.post(
+                "/api/mirrors",
+                &serde_json::json!({"snapshot_id":snapshot,"mirror_url":url}),
+            )?;
+            if response.status().as_u16() != 202 {
+                return Err("Mirror advertisement declined. Check eligibility, identity and URL.");
+            }
+            println!("Pending independent verification.");
+            return Ok(());
+        }
         Command::Init => {
             let key = identity::create(&key_path)
                 .map_err(|_| "Cannot create key. Choose an unused private path with --key.")?;

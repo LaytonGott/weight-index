@@ -5,7 +5,7 @@ import { database, failure } from "./api";
 import { publicRetrieval } from "./retrieval";
 import { licenseType } from "./schema";
 
-type Endpoint = "models" | "manifest" | "stats";
+type Endpoint = "model" | "models" | "manifest" | "stats";
 const page = {
   limit: z.string().regex(/^(?:[1-9][0-9]?|100)$/).optional().transform(s => Number(s ?? 25)),
   cursor: z.uuid().optional(),
@@ -36,7 +36,8 @@ const catalog = sql`
     v.verified_backup_count::int AS copies,
     CASE WHEN v.verified_backup_count=0 THEN 'critical'
          WHEN v.verified_backup_count<3 THEN 'at_risk' ELSE 'healthy' END AS risk,
-    f.files,f.bytes,f.missing,v.bank_ready
+    f.files,f.bytes,f.missing,v.bank_ready,
+    ARRAY(SELECT DISTINCT a.mirror_url FROM active_mirrors a WHERE a.snapshot_id=s.id ORDER BY a.mirror_url LIMIT 8) AS mirrors
   ${current}
   LEFT JOIN live_seeders live ON live.snapshot_id=s.id
   JOIN verified_backup_counts v ON v.snapshot_id=s.id
@@ -56,11 +57,12 @@ const modelRow = z.object({
   snapshot_license:license, snapshot_name:z.string().nullable(), snapshot_country:z.string().nullable(),
   allowed:z.boolean(), bt_v2_infohash:z.string().nullable(), active_seeders:z.int().nonnegative(),
   copies:z.int().nonnegative(), risk:z.enum(["critical","at_risk","healthy"]),
-  files:z.int(), bytes:z.string().regex(/^[0-9]+$/), missing:z.int(), bank_ready:z.boolean(),
+  mirrors:z.array(z.string()), files:z.int(), bytes:z.string().regex(/^[0-9]+$/), missing:z.int(), bank_ready:z.boolean(),
 });
 
-async function listModels(db: NodePgDatabase, p: z.output<typeof filters>) {
+async function listModels(db: NodePgDatabase, p: z.output<typeof filters>,id?:string) {
   const clauses = [sql`true`];
+  if(id) clauses.push(sql`id = ${id}::uuid`);
   if (p.cursor) clauses.push(sql`id > ${p.cursor}::uuid`);
   if (p.snapshot_id) clauses.push(sql`snapshot_id = ${p.snapshot_id}::uuid`);
   if (p.q) clauses.push(sql`strpos(lower(hf_repo_id),lower(${p.q})) > 0`);
@@ -78,7 +80,7 @@ async function listModels(db: NodePgDatabase, p: z.output<typeof filters>) {
     }, {
       modelId:r.id, hfCommitSha:r.hf_commit_sha, sealedAt:r.sealed_at,
       licenseName:r.snapshot_name, licenseType:r.snapshot_license,
-    }, r.active_seeders);
+    }, r.active_seeders,r.mirrors);
     return {
       id:r.id, hf_repo_id:r.hf_repo_id, display_name:r.display_name, publisher:r.publisher,
       origin_country:r.origin_country, license_type:r.license_type, redistribution_allowed:r.allowed,
@@ -90,6 +92,7 @@ async function listModels(db: NodePgDatabase, p: z.output<typeof filters>) {
       }],
     };
   });
+  if(id) return models.length ? Response.json(models[0],{headers}) : failure(404,"model_not_found");
   return Response.json({ models, next_cursor:rows.length>p.limit ? models.at(-1)!.id : null }, {headers});
 }
 
@@ -132,6 +135,11 @@ async function stats(db: NodePgDatabase) {
 
 export async function catalogRead(db: NodePgDatabase, request: Request, endpoint: Endpoint) {
   const url = new URL(request.url);
+  if(endpoint==="model"){
+    const id=url.pathname.split("/")[3];
+    if(!["GET","HEAD"].includes(request.method)||url.search||url.pathname!=="/api/models/"+id||!z.uuid().safeParse(id).success||!id)return invalid();
+    return listModels(db,{limit:1},id);
+  }
   if (!["GET","HEAD"].includes(request.method) || url.pathname !== "/api/"+endpoint || url.search.length>512) return invalid();
   const params = Object.fromEntries(url.searchParams);
   if (Object.keys(params).length !== url.searchParams.size) return invalid();

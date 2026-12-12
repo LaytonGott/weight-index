@@ -57,6 +57,8 @@ for (const name of ["register","capacity"]) route("nodes/"+name,"POST","api","ha
 for (const name of ["recommend","reserve","release"]) route("assignments/"+name,"POST","assignments","handleAssignment",name);
 for (const name of ["report","stop"]) route("seeding/"+name,"POST","seeding","handleSeeding",name);
 route("activity","GET","profiles","handleActivity");
+route("mirrors","POST","mirrors","handleMirror");
+route("models/[id]","GET","catalog","handleCatalog","model");
 route("profile","POST","profiles","handleProfile");
 
 export function checkPath(path:string) {

@@ -8,6 +8,7 @@
     "./assignments": "./assignments.ts",
     "./api": "./api.ts",
     "./profiles": "./profiles.ts",
+    "./mirrors": "./mirrors.ts",
     "./seeding": "./seeding.ts",
     "./catalog": "./catalog.ts",
     "./challenges": "./challenges.ts",

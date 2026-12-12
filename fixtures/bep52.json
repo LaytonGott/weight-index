@@ -1,0 +1,27 @@
+{
+  "generator": "libtorrent 2.0.12.0",
+  "files": {
+    "small.bin": [
+      32771,
+      1
+    ],
+    "exact.bin": [
+      1048576,
+      2
+    ],
+    "double.bin": [
+      2097152,
+      3
+    ],
+    "duplicate.bin": [
+      2097152,
+      3
+    ],
+    "odd.bin": [
+      2113536,
+      4
+    ]
+  },
+  "metadata": "ZDQ6aW5mb2Q5OmZpbGUgdHJlZWQxMDpkb3VibGUuYmluZDA6ZDY6bGVuZ3RoaTIwOTcxNTJlMTE6cGllY2VzIHJvb3QzMjqHEfDTa6Jxh0YhHx24ZYAI5nH70RP02FLc0Jm0lPf/gmVlMTM6ZHVwbGljYXRlLmJpbmQwOmQ2Omxlbmd0aGkyMDk3MTUyZTExOnBpZWNlcyByb290MzI6hxHw02uicYdGIR8duGWACOZx+9ET9NhS3NCZtJT3/4JlZTk6ZXhhY3QuYmluZDA6ZDY6bGVuZ3RoaTEwNDg1NzZlMTE6cGllY2VzIHJvb3QzMjrcBt7emd99xddxb21DtcQNudaDDg5sfMdzY14gf2dG1GVlNzpvZGQuYmluZDA6ZDY6bGVuZ3RoaTIxMTM1MzZlMTE6cGllY2VzIHJvb3QzMjoxedt5lCLQg5mqadsm55LIF5upsNF52T5OjbrCk36qYWVlOTpzbWFsbC5iaW5kMDpkNjpsZW5ndGhpMzI3NzFlMTE6cGllY2VzIHJvb3QzMjqxwqf8CMxA9LFuzTD8BnYTmZdjbf9dBNqFlx5MiGTADWVlZTEyOm1ldGEgdmVyc2lvbmkyZTQ6bmFtZTg6Ym91bmRhcnkxMjpwaWVjZSBsZW5ndGhpMTA0ODU3NmVlMTI6cGllY2UgbGF5ZXJzZDMyOjF523mUItCDmapp2ybnksgXm6mw0XnZPk6NusKTfqphOTY6qmPq7wOFV60PM+SbYBHjewTAi3eOlMt/s8FKnv/DzFmqY+rvA4VXrQ8z5JtgEeN7BMCLd46Uy3+zwUqe/8PMWfh5UZLIzaGVBuEACy1ZKxiM2uN8cN8Xsqz9/BOQqhMmMzI6hxHw02uicYdGIR8duGWACOZx+9ET9NhS3NCZtJT3/4I2NDphVGV712UCyIfTrL5Mn+OQOPBpK0PHJYj878RbrxqCi2FUZXvXZQLIh9Osvkyf45A48GkrQ8cliPzvxFuvGoKLZWU=",
+  "infohash": "22e2e967784be65ae2cf95ecefbc84a5c368e0844ac3458649202a0f7a0c2c2c"
+}

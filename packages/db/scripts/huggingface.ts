@@ -1,0 +1,129 @@
+import { eq, sql } from "drizzle-orm";
+import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
+import { z } from "zod";
+import { modelFiles, models, modelSnapshots, type Model } from "../schema";
+import seed from "./models.json";
+
+const repoId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]*\/[A-Za-z0-9][A-Za-z0-9._-]*$/);
+export const seeds = z.array(z.object({
+  repo: repoId,
+  originCountry: z.string().regex(/^[A-Z]{2}$/),
+})).parse(seed);
+
+const sha1 = z.string().regex(/^[a-f0-9]{40}$/);
+const bytes = z.int().nonnegative();
+const license = z.string().regex(/^[a-zA-Z0-9.+_-]{1,80}$/);
+const revision = z.object({
+  id: repoId,
+  sha: sha1,
+  tags: z.array(z.string()).optional(),
+  gated: z.unknown().optional(),
+  cardData: z.object({
+    license: z.unknown().optional(),
+    license_name: z.unknown().optional(),
+  }).nullish(),
+  siblings: z.array(z.object({
+    rfilename: z.string().min(1).max(2048).refine(path =>
+      !/[\\:\p{Cc}]/u.test(path) &&
+      path.split("/").every(part => part && part !== "." && part !== "..")),
+    size: bytes,
+    blobId: sha1,
+    lfs: z.object({
+      sha256: z.string().regex(/^[a-f0-9]{64}$/),
+      size: bytes,
+    }).nullish(),
+  })).min(1),
+});
+
+const permissive = new Map<string, Model["licenseType"]>([
+  ["apache-2.0", "apache_2_0"], ["mit", "mit"],
+  ["bsd-2-clause", "bsd_2_clause"], ["bsd-3-clause", "bsd_3_clause"],
+]);
+const licenses = new Map<string, Model["licenseType"]>([
+  ...permissive, ["gemma", "gemma"],
+  ["llama3.1", "llama_community"], ["llama3.2", "llama_community"],
+  ["qwen", "qwen"], ["deepseek", "deepseek"],
+]);
+
+export function parseRevision(entry: typeof seeds[number], payload: unknown) {
+  const data = revision.parse(payload);
+  if (entry.repo !== data.id) throw new Error("Repository mismatch");
+  const paths = new Set<string>();
+  const files = data.siblings.map(({ rfilename: path, size, blobId, lfs }) => {
+    if (paths.has(path) || (lfs && lfs.size !== size)) throw new Error("Invalid manifest");
+    paths.add(path);
+    return {
+      path, sizeBytes: size, isLfs: !!lfs, sha256: lfs?.sha256 ?? null,
+      sha256Source: lfs ? "hf_lfs" as const : null,
+      gitBlobSha1: lfs ? null : blobId,
+    };
+  });
+  if (!files.some(file => file.isLfs && file.sizeBytes > 0)) throw new Error("Missing LFS metadata");
+
+  const tags = data.tags?.filter(tag => tag.startsWith("license:")).map(tag => tag.slice(8)) ?? [];
+  const declared = data.cardData?.license ?? tags;
+  const names = z.array(license).max(8).safeParse(typeof declared === "string" ? [declared] : declared);
+  const name = names.success ? names.data.join(",") || null : null;
+  const custom = license.safeParse(data.cardData?.license_name);
+  const licenseName = name === "other" && custom.success ? custom.data : name;
+  // A custom display name (e.g. "other" named "MIT") cannot authorize sharing.
+  const id = name?.toLowerCase() ?? "";
+  const redistributionAllowed = permissive.has(id)
+    && tags.every(tag => tag.toLowerCase() === id)
+    && (data.cardData?.license_name == null || (custom.success && custom.data.toLowerCase() === id))
+    && (data.gated === undefined || data.gated === false);
+  const [publisher, displayName] = data.id.split("/");
+  if (!publisher || !displayName) throw new Error("Invalid repository");
+  return {
+    model: {
+      hfRepoId: data.id, displayName, publisher, originCountry: entry.originCountry,
+      redistributionAllowed,
+      licenseName, licenseType: licenses.get(licenseName?.toLowerCase() ?? "") ?? "unknown" as const,
+    },
+    commit: data.sha,
+    files,
+  };
+}
+
+export async function fetchRevision(entry: typeof seeds[number]) {
+  // blobs=true includes the recursive file list and LFS pointers for this exact SHA.
+  const repo = repoId.parse(entry.repo);
+  const response = await fetch(
+    `https://huggingface.co/api/models/${repo}/revision/main?blobs=true`,
+    { redirect: "error", signal: AbortSignal.timeout(30_000) },
+  );
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  return parseRevision(entry, await response.json());
+}
+
+export async function saveRevision<T extends PgQueryResultHKT>(
+  db: PgDatabase<T>,
+  { model, commit, files }: ReturnType<typeof parseRevision>,
+) {
+  return db.transaction(async tx => {
+    const current = { ...model, currentHfCommitSha: commit };
+    // The database clears stale swarm metadata on commit or policy changes.
+    const [saved] = await tx.insert(models).values(current)
+      .onConflictDoUpdate({ target: models.hfRepoId, set: current }).returning();
+    if (!saved) throw new Error("Missing model");
+    const [snapshot] = await tx.insert(modelSnapshots)
+      .values({
+        modelId: saved.id, hfCommitSha: commit, originCountry: model.originCountry,
+        licenseName: model.licenseName, licenseType: model.licenseType,
+      })
+      .onConflictDoNothing().returning();
+    if (!snapshot) {
+      const [existing] = await tx.select().from(modelSnapshots)
+        .where(sql`${modelSnapshots.modelId} = ${saved.id} AND ${modelSnapshots.hfCommitSha} = ${commit}`);
+      if (!existing?.sealedAt) throw new Error("Existing snapshot is incomplete");
+      return "unchanged";
+    }
+    for (let i = 0; i < files.length; i += 500) {
+      await tx.insert(modelFiles).values(files.slice(i, i + 500)
+        .map(file => ({ ...file, snapshotId: snapshot.id })));
+    }
+    await tx.update(modelSnapshots).set({ sealedAt: sql`now()` })
+      .where(eq(modelSnapshots.id, snapshot.id));
+    return "sealed";
+  });
+}

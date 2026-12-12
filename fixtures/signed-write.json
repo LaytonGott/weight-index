@@ -1,0 +1,9 @@
+{
+  "audience": "https://registry.example",
+  "path": "/api/nodes/register",
+  "body": "{\"capacity_bytes\":1099511627776}",
+  "timestamp": 1800000000,
+  "nonce": "abababababababababababababababababababababababababababababababab",
+  "publicKey": "2152f8d19b791d24453242e15f2eab6cb7cffa7b6a5ed30097960e069881db12",
+  "signature": "8af159fdbaab7663bac738e2c6f23464dd09ed8cb3d4061290af66040671a72467ef8e3528ab917b46c7cb42bac60201f2dea47e3a82e7e7a5f12672d190880b"
+}

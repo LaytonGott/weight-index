@@ -1,0 +1,42 @@
+{
+  "name": "@weight-index/db",
+  "license": "Apache-2.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./auth": "./auth.ts",
+    "./assignments": "./assignments.ts",
+    "./api": "./api.ts",
+    "./profiles": "./profiles.ts",
+    "./seeding": "./seeding.ts",
+    "./catalog": "./catalog.ts",
+    "./challenges": "./challenges.ts",
+    ".": "./schema.ts",
+    "./proof": "./proof.ts",
+    "./retrieval": "./retrieval.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "generate": "drizzle-kit generate",
+    "swarm": "tsx scripts/publish-swarm.ts",
+    "bank": "tsx scripts/build-bank.ts",
+    "migrate": "drizzle-kit migrate",
+    "ingest": "tsx scripts/ingest-hf.ts",
+    "test": "tsx --test --test-concurrency=2 scripts/*.test.ts"
+  },
+  "dependencies": {
+    "@noble/curves": "2.5.0",
+    "drizzle-orm": "^0.45.1",
+    "pg": "8.23.1",
+    "zod": "^4"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.3.14",
+    "@types/pg": "^8",
+    "drizzle-kit": "^0.31.8",
+    "embedded-postgres": "17.12.0-beta.19",
+    "playwright": "^1.66.0",
+    "tsx": "^4",
+    "yaml": "2.9.1"
+  }
+}

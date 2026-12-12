@@ -1,0 +1,101 @@
+import { z } from "zod";
+import { useEffect, useState } from "react";
+
+const count = z.int().nonnegative();
+const size = z.string().regex(/^(0|[1-9][0-9]{0,49})$/);
+const hash = z.string().regex(/^[0-9a-f]{64}$/);
+const next_cursor = z.uuid().nullable();
+export const stats = z.object({
+  models: count, models_preserved: count, models_at_risk: count,
+  snapshots_with_zero_verified_backups: count, verified_bytes: size,
+  verified_backups: count, active_seeders: count, generated_at: z.iso.datetime(),
+});
+const snapshot = z.object({
+  id: z.uuid(), hf_commit_sha: z.string().regex(/^[a-f0-9]{40}$/), sealed_at: z.iso.datetime(),
+  total_bytes: size, file_count: count, files_missing_sha256: count, verified_backup_count: count,
+  license_type: z.string(), license_name: z.string().nullable(),
+  active_seeders: count.optional(), bt_v2_infohash: hash.optional(), magnet: z.string().optional(),
+});
+const model = z.object({
+  id: z.uuid(), hf_repo_id: z.string(), publisher: z.string(), display_name: z.string(),
+  risk: z.enum(["critical", "at_risk", "healthy"]), redistribution_allowed: z.boolean(),
+  license_type: z.string(), snapshots: z.tuple([snapshot]),
+});
+const response = z.object({ models: z.array(model).max(100), next_cursor });
+const licenses = new Map([
+  ["mit", "mit"], ["apache_2_0", "apache-2.0"],
+  ["bsd_2_clause", "bsd-2-clause"], ["bsd_3_clause", "bsd-3-clause"],
+]);
+
+function retrieval(m: z.output<typeof model>) {
+  const s = m.snapshots[0];
+  const match = /^magnet:\?xt=urn:btmh:1220([a-f0-9]{64})$/.exec(s.magnet ?? "");
+  return m.redistribution_allowed === true && m.license_type === s.license_type &&
+    !!s.license_name && licenses.get(s.license_type) === s.license_name.toLowerCase() &&
+    match && match[1] === s.bt_v2_infohash && s.active_seeders !== undefined
+    ? s.magnet : undefined;
+}
+
+// Keep the displayed catalog free of copyable retrieval data.
+export const catalog = response.transform(page => ({
+  next_cursor: page.next_cursor,
+  models: page.models.map(m => {
+    const { id, hf_commit_sha, file_count, files_missing_sha256, verified_backup_count,
+      license_name, total_bytes, active_seeders } = m.snapshots[0];
+    return { id, hf_commit_sha, file_count, files_missing_sha256, verified_backup_count,
+      license_name, total_bytes, seeders: retrieval(m) ? active_seeders : undefined,
+      repo: m.hf_repo_id, title: m.display_name, publisher: m.publisher, risk: m.risk };
+  }),
+}));
+export type Model = z.output<typeof catalog>["models"][number];
+export const manifest = z.object({
+  snapshot_id: z.uuid(), hf_repo_id: z.string(), hf_commit_sha: z.string(), next_cursor,
+  files: z.array(z.object({
+    file_id: z.uuid(), path: z.string(), size_bytes: size, sha256: hash.nullable(),
+  })).max(100),
+});
+
+async function read<T>(path: string, schema: z.ZodType<T>, signal: AbortSignal) {
+  const result = await fetch(path, { cache: "no-store", redirect: "error", credentials: "omit",
+    referrerPolicy: "no-referrer", signal: AbortSignal.any([signal, AbortSignal.timeout(12000)]) });
+  if (!result.ok) throw new Error("Read failed");
+  return schema.parse(await result.json());
+}
+
+export async function freshMagnet(pin: Model, signal: AbortSignal) {
+  const page = await read("/api/models?snapshot_id=" + pin.id, response, signal);
+  const m = page.models[0];
+  if (!m || page.models.length !== 1 || page.next_cursor || m.hf_repo_id !== pin.repo ||
+      m.snapshots[0].id !== pin.id || m.snapshots[0].hf_commit_sha !== pin.hf_commit_sha) return;
+  return retrieval(m);
+}
+
+export function useRead<T>(path: string, schema: z.ZodType<T>, version: number, retainDuringRefresh = false) {
+  const key = version + ":" + path;
+  const [result, setResult] = useState<{ key: string, path:string, data?: T }>();
+  useEffect(() => {
+    const controller = new AbortController();
+    read(path, schema, controller.signal).then(data => {
+      if (!controller.signal.aborted) setResult({ key, path, data });
+    }).catch(() => {
+      if (!controller.signal.aborted) setResult({ key, path });
+    });
+    return () => controller.abort();
+  }, [key, path, schema]);
+  const refreshing = result?.key !== key;
+  if (!result || (refreshing && !(retainDuringRefresh && result.path === path))) return null;
+  return { ...result, refreshing };
+}
+
+export function bytes(value: string) {
+  const amount = BigInt(value);
+  const units = ["B", "KB", "MB", "GB", "TB", "PB", "EB", "ZB", "YB"];
+  let unit = 0, scale = BigInt(1);
+  while (amount >= scale * BigInt(1000) && unit < units.length - 1) {
+    unit++;
+    scale *= BigInt(1000);
+  }
+  const tenths = (amount * BigInt(10) + scale / BigInt(2)) / scale;
+  return (tenths / BigInt(10)).toLocaleString("en-US") +
+    (tenths % BigInt(10) ? "." + (tenths % BigInt(10)) : "") + " " + units[unit];
+}

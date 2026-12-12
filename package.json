@@ -1,0 +1,31 @@
+{
+  "name": "weight-index",
+  "license": "Apache-2.0",
+  "private": true,
+  "packageManager": "pnpm@10.34.10",
+  "engines": {
+    "node": ">=24.4"
+  },
+  "scripts": {
+    "dev": "pnpm --filter @weight-index/web dev",
+    "build": "pnpm --filter @weight-index/web build",
+    "typecheck": "pnpm -r typecheck",
+    "lint": "eslint . --max-warnings 0",
+    "policy": "pnpm --filter @weight-index/db exec tsx scripts/check-policy.ts",
+    "test": "pnpm -r test",
+    "test:browser": "pnpm build && pnpm --filter @weight-index/db exec tsx --test scripts/dashboard.browser.ts",
+    "rehearse": "pnpm build && pnpm --filter @weight-index/db exec tsx --test scripts/release.rehearsal.ts",
+    "db:generate": "pnpm --filter @weight-index/db generate",
+    "swarm": "pnpm --filter @weight-index/db swarm",
+    "bank": "pnpm --filter @weight-index/db bank",
+    "db:migrate": "pnpm --filter @weight-index/db migrate",
+    "ingest:hf": "pnpm --filter @weight-index/db ingest"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.39.0",
+    "eslint": "^9.39.0",
+    "typescript-eslint": "^8.50.0",
+    "typescript": "~5.9.3",
+    "@types/node": "^24.0.0"
+  }
+}

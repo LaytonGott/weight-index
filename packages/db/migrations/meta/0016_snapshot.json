@@ -1,0 +1,1436 @@
+{
+  "id": "5ec3eaf2-0e56-4cf8-9fae-deaf22f42c16",
+  "prevId": "f9f8104f-8490-4501-9eb6-eb257775191e",
+  "version": "7",
+  "dialect": "postgresql",
+  "tables": {
+    "public.file_checksums": {
+      "name": "file_checksums",
+      "schema": "",
+      "columns": {
+        "file_id": {
+          "name": "file_id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "sha256": {
+          "name": "sha256",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "file_checksums_file_id_model_files_id_fk": {
+          "name": "file_checksums_file_id_model_files_id_fk",
+          "tableFrom": "file_checksums",
+          "tableTo": "model_files",
+          "columnsFrom": [
+            "file_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "file_checksums_format": {
+          "name": "file_checksums_format",
+          "value": "\"file_checksums\".\"sha256\" ~ '^[0-9a-f]{64}$'"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.model_files": {
+      "name": "model_files",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "snapshot_id": {
+          "name": "snapshot_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "path": {
+          "name": "path",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "size_bytes": {
+          "name": "size_bytes",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "is_lfs": {
+          "name": "is_lfs",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "sha256": {
+          "name": "sha256",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "sha256_source": {
+          "name": "sha256_source",
+          "type": "sha256_source",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "git_blob_sha1": {
+          "name": "git_blob_sha1",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "model_files_page_idx": {
+          "name": "model_files_page_idx",
+          "columns": [
+            {
+              "expression": "snapshot_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "model_files_snapshot_path_uq": {
+          "name": "model_files_snapshot_path_uq",
+          "columns": [
+            {
+              "expression": "snapshot_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "path",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "model_files_sha256_idx": {
+          "name": "model_files_sha256_idx",
+          "columns": [
+            {
+              "expression": "sha256",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "model_files_snapshot_id_model_snapshots_id_fk": {
+          "name": "model_files_snapshot_id_model_snapshots_id_fk",
+          "tableFrom": "model_files",
+          "tableTo": "model_snapshots",
+          "columnsFrom": [
+            "snapshot_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "model_files_size_nonnegative": {
+          "name": "model_files_size_nonnegative",
+          "value": "\"model_files\".\"size_bytes\" >= 0"
+        },
+        "model_files_path_nonempty": {
+          "name": "model_files_path_nonempty",
+          "value": "length(\"model_files\".\"path\") > 0 AND \"model_files\".\"path\" !~ '(^|/)([.]{1,2}|)(/|$)' AND strpos(\"model_files\".\"path\", chr(92)) = 0 AND strpos(\"model_files\".\"path\", ':') = 0"
+        },
+        "model_files_sha256_format": {
+          "name": "model_files_sha256_format",
+          "value": "\"model_files\".\"sha256\" IS NULL OR \"model_files\".\"sha256\" ~ '^[0-9a-f]{64}$'"
+        },
+        "model_files_git_blob_sha1_format": {
+          "name": "model_files_git_blob_sha1_format",
+          "value": "\"model_files\".\"git_blob_sha1\" IS NULL OR \"model_files\".\"git_blob_sha1\" ~ '^[0-9a-f]{40}$'"
+        },
+        "model_files_sha256_has_source": {
+          "name": "model_files_sha256_has_source",
+          "value": "(\"model_files\".\"sha256\" IS NULL) = (\"model_files\".\"sha256_source\" IS NULL)"
+        },
+        "model_files_lfs_has_sha256": {
+          "name": "model_files_lfs_has_sha256",
+          "value": "NOT \"model_files\".\"is_lfs\" OR (\"model_files\".\"sha256\" IS NOT NULL AND \"model_files\".\"sha256_source\" = 'hf_lfs')"
+        },
+        "model_files_non_lfs_identity": {
+          "name": "model_files_non_lfs_identity",
+          "value": "\"model_files\".\"is_lfs\" OR (\"model_files\".\"git_blob_sha1\" IS NOT NULL AND (\"model_files\".\"sha256_source\" IS NULL OR \"model_files\".\"sha256_source\" = 'verifier'))"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.model_snapshots": {
+      "name": "model_snapshots",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "model_id": {
+          "name": "model_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "hf_commit_sha": {
+          "name": "hf_commit_sha",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "origin_country": {
+          "name": "origin_country",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "license_type": {
+          "name": "license_type",
+          "type": "license_type",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'unknown'"
+        },
+        "license_name": {
+          "name": "license_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "sealed_at": {
+          "name": "sealed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "model_snapshots_model_commit_uq": {
+          "name": "model_snapshots_model_commit_uq",
+          "columns": [
+            {
+              "expression": "model_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "hf_commit_sha",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "model_snapshots_model_id_models_id_fk": {
+          "name": "model_snapshots_model_id_models_id_fk",
+          "tableFrom": "model_snapshots",
+          "tableTo": "models",
+          "columnsFrom": [
+            "model_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "model_snapshots_country_iso": {
+          "name": "model_snapshots_country_iso",
+          "value": "\"model_snapshots\".\"origin_country\" IS NULL OR \"model_snapshots\".\"origin_country\" ~ '^[A-Z]{2}$'"
+        },
+        "model_snapshots_commit_format": {
+          "name": "model_snapshots_commit_format",
+          "value": "\"model_snapshots\".\"hf_commit_sha\" ~ '^[0-9a-f]{40}$'"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.models": {
+      "name": "models",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "hf_repo_id": {
+          "name": "hf_repo_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "display_name": {
+          "name": "display_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "publisher": {
+          "name": "publisher",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "origin_country": {
+          "name": "origin_country",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "license_type": {
+          "name": "license_type",
+          "type": "license_type",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'unknown'"
+        },
+        "license_name": {
+          "name": "license_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "current_hf_commit_sha": {
+          "name": "current_hf_commit_sha",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "redistribution_allowed": {
+          "name": "redistribution_allowed",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "bt_v2_infohash": {
+          "name": "bt_v2_infohash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "active_seeders": {
+          "name": "active_seeders",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "parameter_count": {
+          "name": "parameter_count",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "models_hf_repo_id_uq": {
+          "name": "models_hf_repo_id_uq",
+          "columns": [
+            {
+              "expression": "hf_repo_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "models_license_type_idx": {
+          "name": "models_license_type_idx",
+          "columns": [
+            {
+              "expression": "license_type",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "models_origin_country_idx": {
+          "name": "models_origin_country_idx",
+          "columns": [
+            {
+              "expression": "origin_country",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "models_current_commit": {
+          "name": "models_current_commit",
+          "value": "\"models\".\"current_hf_commit_sha\" ~ '^[0-9a-f]{40}$'"
+        },
+        "models_redistribution_license": {
+          "name": "models_redistribution_license",
+          "value": "NOT \"models\".\"redistribution_allowed\" OR (\n      \"models\".\"current_hf_commit_sha\" IS NOT NULL AND \"models\".\"license_name\" IS NOT NULL AND\n      lower(\"models\".\"license_name\") IN ('mit', 'apache-2.0', 'bsd-2-clause', 'bsd-3-clause')\n      AND \"models\".\"license_type\"::text = translate(lower(\"models\".\"license_name\"), '-.', '__')\n    )"
+        },
+        "models_infohash": {
+          "name": "models_infohash",
+          "value": "\"models\".\"bt_v2_infohash\" IS NULL OR (\n      \"models\".\"redistribution_allowed\" AND \"models\".\"bt_v2_infohash\" ~ '^[0-9a-f]{64}$'\n    )"
+        },
+        "models_seeders": {
+          "name": "models_seeders",
+          "value": "\"models\".\"active_seeders\" >= 0 AND\n      (\"models\".\"active_seeders\" = 0 OR \"models\".\"bt_v2_infohash\" IS NOT NULL)"
+        },
+        "models_hf_repo_id_format": {
+          "name": "models_hf_repo_id_format",
+          "value": "\"models\".\"hf_repo_id\" ~ '^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*$'"
+        },
+        "models_origin_country_iso": {
+          "name": "models_origin_country_iso",
+          "value": "\"models\".\"origin_country\" IS NULL OR \"models\".\"origin_country\" ~ '^[A-Z]{2}$'"
+        },
+        "models_parameter_count_positive": {
+          "name": "models_parameter_count_positive",
+          "value": "\"models\".\"parameter_count\" IS NULL OR \"models\".\"parameter_count\" > 0"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.node_backups": {
+      "name": "node_backups",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "node_id": {
+          "name": "node_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "file_id": {
+          "name": "file_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "status": {
+          "name": "status",
+          "type": "backup_status",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'claimed'"
+        },
+        "is_seeding": {
+          "name": "is_seeding",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "last_passed_at": {
+          "name": "last_passed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "last_failed_at": {
+          "name": "last_failed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "consecutive_failures": {
+          "name": "consecutive_failures",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "node_backups_node_file_uq": {
+          "name": "node_backups_node_file_uq",
+          "columns": [
+            {
+              "expression": "node_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "file_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "node_backups_file_status_idx": {
+          "name": "node_backups_file_status_idx",
+          "columns": [
+            {
+              "expression": "file_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "status",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "node_backups_node_id_nodes_id_fk": {
+          "name": "node_backups_node_id_nodes_id_fk",
+          "tableFrom": "node_backups",
+          "tableTo": "nodes",
+          "columnsFrom": [
+            "node_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "node_backups_file_id_model_files_id_fk": {
+          "name": "node_backups_file_id_model_files_id_fk",
+          "tableFrom": "node_backups",
+          "tableTo": "model_files",
+          "columnsFrom": [
+            "file_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "node_backups_failures_nonnegative": {
+          "name": "node_backups_failures_nonnegative",
+          "value": "\"node_backups\".\"consecutive_failures\" >= 0"
+        },
+        "node_backups_verified_has_pass": {
+          "name": "node_backups_verified_has_pass",
+          "value": "\"node_backups\".\"status\" <> 'verified' OR (\n        \"node_backups\".\"last_passed_at\" IS NOT NULL\n        AND (\"node_backups\".\"last_failed_at\" IS NULL OR \"node_backups\".\"last_failed_at\" < \"node_backups\".\"last_passed_at\")\n      )"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.nodes": {
+      "name": "nodes",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "auth_method": {
+          "name": "auth_method",
+          "type": "node_auth_method",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "github_handle": {
+          "name": "github_handle",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "ed25519_public_key": {
+          "name": "ed25519_public_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "status": {
+          "name": "status",
+          "type": "node_status",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'active'"
+        },
+        "capacity_bytes": {
+          "name": "capacity_bytes",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "nodes_github_handle_uq": {
+          "name": "nodes_github_handle_uq",
+          "columns": [
+            {
+              "expression": "lower(\"github_handle\")",
+              "asc": true,
+              "isExpression": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "nodes_ed25519_public_key_uq": {
+          "name": "nodes_ed25519_public_key_uq",
+          "columns": [
+            {
+              "expression": "ed25519_public_key",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "nodes_capacity_range": {
+          "name": "nodes_capacity_range",
+          "value": "\"nodes\".\"capacity_bytes\" BETWEEN 0 AND 9007199254740991"
+        },
+        "nodes_exactly_one_identity": {
+          "name": "nodes_exactly_one_identity",
+          "value": "(\n        \"nodes\".\"auth_method\" = 'github'\n        AND \"nodes\".\"github_handle\" IS NOT NULL\n        AND \"nodes\".\"ed25519_public_key\" IS NULL\n      ) OR (\n        \"nodes\".\"auth_method\" = 'ed25519'\n        AND \"nodes\".\"ed25519_public_key\" IS NOT NULL\n        AND \"nodes\".\"github_handle\" IS NULL\n      )"
+        },
+        "nodes_github_handle_format": {
+          "name": "nodes_github_handle_format",
+          "value": "\"nodes\".\"github_handle\" IS NULL OR \"nodes\".\"github_handle\" ~ '^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$'"
+        },
+        "nodes_ed25519_public_key_format": {
+          "name": "nodes_ed25519_public_key_format",
+          "value": "\"nodes\".\"ed25519_public_key\" IS NULL OR \"nodes\".\"ed25519_public_key\" ~ '^[0-9a-f]{64}$'"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.reservations": {
+      "name": "reservations",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "node_id": {
+          "name": "node_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "snapshot_id": {
+          "name": "snapshot_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "reserved_at": {
+          "name": "reserved_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "clock_timestamp()"
+        },
+        "expires_at": {
+          "name": "expires_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {
+        "reservations_owner_snapshot": {
+          "name": "reservations_owner_snapshot",
+          "columns": [
+            {
+              "expression": "node_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "snapshot_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "reservations_live": {
+          "name": "reservations_live",
+          "columns": [
+            {
+              "expression": "snapshot_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "expires_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "reservations_node_id_nodes_id_fk": {
+          "name": "reservations_node_id_nodes_id_fk",
+          "tableFrom": "reservations",
+          "tableTo": "nodes",
+          "columnsFrom": [
+            "node_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "reservations_snapshot_id_model_snapshots_id_fk": {
+          "name": "reservations_snapshot_id_model_snapshots_id_fk",
+          "tableFrom": "reservations",
+          "tableTo": "model_snapshots",
+          "columnsFrom": [
+            "snapshot_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "reservations_duration": {
+          "name": "reservations_duration",
+          "value": "\"reservations\".\"expires_at\" = \"reservations\".\"reserved_at\" + interval '48 hours'"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.verification_challenges": {
+      "name": "verification_challenges",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "file_id": {
+          "name": "file_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "node_id": {
+          "name": "node_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "offset": {
+          "name": "offset",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "length": {
+          "name": "length",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "nonce": {
+          "name": "nonce",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "expected_digest": {
+          "name": "expected_digest",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "reference_source": {
+          "name": "reference_source",
+          "type": "reference_source",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "status": {
+          "name": "status",
+          "type": "challenge_status",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "response_digest": {
+          "name": "response_digest",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "issued_at": {
+          "name": "issued_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "expires_at": {
+          "name": "expires_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "responded_at": {
+          "name": "responded_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "verification_challenges_nonce_uq": {
+          "name": "verification_challenges_nonce_uq",
+          "columns": [
+            {
+              "expression": "nonce",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "verification_challenges_bank_idx": {
+          "name": "verification_challenges_bank_idx",
+          "columns": [
+            {
+              "expression": "file_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"verification_challenges\".\"status\" = 'banked'",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "verification_challenges_activity_idx": {
+          "name": "verification_challenges_activity_idx",
+          "columns": [
+            {
+              "expression": "file_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "issued_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"verification_challenges\".\"issued_at\" IS NOT NULL",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "verification_challenges_recent_idx": {
+          "name": "verification_challenges_recent_idx",
+          "columns": [
+            {
+              "expression": "issued_at",
+              "isExpression": false,
+              "asc": false,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"verification_challenges\".\"issued_at\" IS NOT NULL",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "verification_challenges_latest_idx": {
+          "name": "verification_challenges_latest_idx",
+          "columns": [
+            {
+              "expression": "node_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "file_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "issued_at",
+              "isExpression": false,
+              "asc": false,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"verification_challenges\".\"issued_at\" IS NOT NULL",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "verification_challenges_node_file_idx": {
+          "name": "verification_challenges_node_file_idx",
+          "columns": [
+            {
+              "expression": "node_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "file_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "verification_challenges_one_open_uq": {
+          "name": "verification_challenges_one_open_uq",
+          "columns": [
+            {
+              "expression": "node_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "file_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"verification_challenges\".\"status\" = 'issued'",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "verification_challenges_file_id_model_files_id_fk": {
+          "name": "verification_challenges_file_id_model_files_id_fk",
+          "tableFrom": "verification_challenges",
+          "tableTo": "model_files",
+          "columnsFrom": [
+            "file_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "verification_challenges_node_id_nodes_id_fk": {
+          "name": "verification_challenges_node_id_nodes_id_fk",
+          "tableFrom": "verification_challenges",
+          "tableTo": "nodes",
+          "columnsFrom": [
+            "node_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {
+        "offline_references": {
+          "name": "offline_references",
+          "as": "PERMISSIVE",
+          "for": "INSERT",
+          "to": [
+            "weight_index_verifier"
+          ],
+          "withCheck": "status IN ('banked','unverifiable')"
+        }
+      },
+      "checkConstraints": {
+        "verification_challenges_offset_nonnegative": {
+          "name": "verification_challenges_offset_nonnegative",
+          "value": "\"verification_challenges\".\"offset\" >= 0"
+        },
+        "verification_challenges_length_bounds": {
+          "name": "verification_challenges_length_bounds",
+          "value": "\"verification_challenges\".\"length\" BETWEEN 1 AND 1048576"
+        },
+        "verification_challenges_nonce_format": {
+          "name": "verification_challenges_nonce_format",
+          "value": "\"verification_challenges\".\"nonce\" ~ '^[0-9a-f]{64}$'"
+        },
+        "verification_challenges_expected_digest_format": {
+          "name": "verification_challenges_expected_digest_format",
+          "value": "\"verification_challenges\".\"expected_digest\" IS NULL OR \"verification_challenges\".\"expected_digest\" ~ '^[0-9a-f]{64}$'"
+        },
+        "verification_challenges_response_digest_format": {
+          "name": "verification_challenges_response_digest_format",
+          "value": "\"verification_challenges\".\"response_digest\" IS NULL OR \"verification_challenges\".\"response_digest\" ~ '^[0-9a-f]{64}$'"
+        },
+        "verification_challenges_digest_has_source": {
+          "name": "verification_challenges_digest_has_source",
+          "value": "(\"verification_challenges\".\"expected_digest\" IS NULL) = (\"verification_challenges\".\"reference_source\" IS NULL)"
+        },
+        "verification_challenges_fail_closed": {
+          "name": "verification_challenges_fail_closed",
+          "value": "\"verification_challenges\".\"status\" = 'unverifiable' OR \"verification_challenges\".\"expected_digest\" IS NOT NULL"
+        },
+        "verification_challenges_unverifiable_shape": {
+          "name": "verification_challenges_unverifiable_shape",
+          "value": "\"verification_challenges\".\"status\" <> 'unverifiable' OR (\n        \"verification_challenges\".\"node_id\" IS NULL AND \"verification_challenges\".\"issued_at\" IS NULL AND \"verification_challenges\".\"expires_at\" IS NULL\n        AND \"verification_challenges\".\"expected_digest\" IS NULL\n      )"
+        },
+        "verification_challenges_banked_shape": {
+          "name": "verification_challenges_banked_shape",
+          "value": "\"verification_challenges\".\"status\" <> 'banked' OR (\n        \"verification_challenges\".\"node_id\" IS NULL AND \"verification_challenges\".\"issued_at\" IS NULL AND \"verification_challenges\".\"expires_at\" IS NULL AND \"verification_challenges\".\"reference_source\" = 'precomputed'\n      )"
+        },
+        "verification_challenges_issued_shape": {
+          "name": "verification_challenges_issued_shape",
+          "value": "\"verification_challenges\".\"status\" NOT IN ('issued', 'passed', 'failed', 'expired') OR (\n        \"verification_challenges\".\"node_id\" IS NOT NULL AND \"verification_challenges\".\"issued_at\" IS NOT NULL\n        AND \"verification_challenges\".\"expires_at\" IS NOT NULL AND \"verification_challenges\".\"expires_at\" = \"verification_challenges\".\"issued_at\" + interval '10 minutes'\n      )"
+        },
+        "verification_challenges_unanswered": {
+          "name": "verification_challenges_unanswered",
+          "value": "\"verification_challenges\".\"status\" IN ('passed', 'failed') OR (\n        \"verification_challenges\".\"response_digest\" IS NULL AND \"verification_challenges\".\"responded_at\" IS NULL\n      )"
+        },
+        "verification_challenges_answered_shape": {
+          "name": "verification_challenges_answered_shape",
+          "value": "\"verification_challenges\".\"status\" NOT IN ('passed', 'failed') OR (\n        \"verification_challenges\".\"response_digest\" IS NOT NULL AND \"verification_challenges\".\"responded_at\" IS NOT NULL\n      )"
+        },
+        "verification_challenges_pass_matches": {
+          "name": "verification_challenges_pass_matches",
+          "value": "\"verification_challenges\".\"status\" <> 'passed' OR (\n        \"verification_challenges\".\"response_digest\" = \"verification_challenges\".\"expected_digest\" AND \"verification_challenges\".\"responded_at\" >= \"verification_challenges\".\"issued_at\" AND \"verification_challenges\".\"responded_at\" < \"verification_challenges\".\"expires_at\"\n      )"
+        }
+      },
+      "isRLSEnabled": true
+    },
+    "public.write_receipts": {
+      "name": "write_receipts",
+      "schema": "",
+      "columns": {
+        "public_key": {
+          "name": "public_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "registration": {
+          "name": "registration",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "nonce": {
+          "name": "nonce",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "accepted_at": {
+          "name": "accepted_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "clock_timestamp()"
+        }
+      },
+      "indexes": {
+        "write_receipts_once": {
+          "name": "write_receipts_once",
+          "columns": [
+            {
+              "expression": "public_key",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "nonce",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "write_receipts_recent": {
+          "name": "write_receipts_recent",
+          "columns": [
+            {
+              "expression": "public_key",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "accepted_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "write_receipts_cleanup": {
+          "name": "write_receipts_cleanup",
+          "columns": [
+            {
+              "expression": "accepted_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "write_receipts_registration": {
+          "name": "write_receipts_registration",
+          "columns": [
+            {
+              "expression": "accepted_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"write_receipts\".\"registration\"",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "write_receipts_key_hex": {
+          "name": "write_receipts_key_hex",
+          "value": "\"write_receipts\".\"public_key\" ~ '^[0-9a-f]{64}$'"
+        },
+        "write_receipts_nonce_hex": {
+          "name": "write_receipts_nonce_hex",
+          "value": "\"write_receipts\".\"nonce\" ~ '^[0-9a-f]{64}$'"
+        }
+      },
+      "isRLSEnabled": false
+    }
+  },
+  "enums": {
+    "public.backup_status": {
+      "name": "backup_status",
+      "schema": "public",
+      "values": [
+        "claimed",
+        "verified",
+        "failed",
+        "stale"
+      ]
+    },
+    "public.challenge_status": {
+      "name": "challenge_status",
+      "schema": "public",
+      "values": [
+        "banked",
+        "issued",
+        "passed",
+        "failed",
+        "expired",
+        "unverifiable"
+      ]
+    },
+    "public.license_type": {
+      "name": "license_type",
+      "schema": "public",
+      "values": [
+        "apache_2_0",
+        "mit",
+        "bsd_2_clause",
+        "bsd_3_clause",
+        "cc_by_4_0",
+        "cc_by_sa_4_0",
+        "cc_by_nc_4_0",
+        "openrail",
+        "openrail_m",
+        "llama_community",
+        "gemma",
+        "qwen",
+        "deepseek",
+        "other_open",
+        "other_restricted",
+        "unknown"
+      ]
+    },
+    "public.node_auth_method": {
+      "name": "node_auth_method",
+      "schema": "public",
+      "values": [
+        "github",
+        "ed25519"
+      ]
+    },
+    "public.node_status": {
+      "name": "node_status",
+      "schema": "public",
+      "values": [
+        "active",
+        "suspended",
+        "retired"
+      ]
+    },
+    "public.reference_source": {
+      "name": "reference_source",
+      "schema": "public",
+      "values": [
+        "precomputed",
+        "origin_range"
+      ]
+    },
+    "public.sha256_source": {
+      "name": "sha256_source",
+      "schema": "public",
+      "values": [
+        "hf_lfs",
+        "verifier"
+      ]
+    }
+  },
+  "schemas": {},
+  "sequences": {},
+  "roles": {},
+  "policies": {},
+  "views": {},
+  "_meta": {
+    "columns": {},
+    "schemas": {},
+    "tables": {}
+  }
+}

@@ -1,0 +1,3 @@
+ALTER TABLE "verification_challenges" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
+CREATE INDEX "verification_challenges_activity_idx" ON "verification_challenges" USING btree ("file_id","issued_at") WHERE "verification_challenges"."issued_at" IS NOT NULL;--> statement-breakpoint
+CREATE POLICY "offline_references" ON "verification_challenges" AS PERMISSIVE FOR INSERT TO "weight_index_verifier" WITH CHECK (status IN ('banked','unverifiable'));

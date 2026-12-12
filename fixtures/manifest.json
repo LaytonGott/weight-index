@@ -1,0 +1,26 @@
+{
+  "snapshot_id": "44444444-4444-4444-8444-444444444444",
+  "hf_repo_id": "fixture/small",
+  "hf_commit_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "files": [
+    {
+      "file_id": "00000000-0000-4000-8000-000000000000",
+      "path": "a",
+      "size_bytes": "1",
+      "sha256": "ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb"
+    },
+    {
+      "file_id": "00000000-0000-4000-8000-000000000001",
+      "path": "bc",
+      "size_bytes": "2",
+      "sha256": "1e0bbd6c686ba050b8eb03ffeedc64fdc9d80947fce821abbe5d6dc8d252c5ac"
+    },
+    {
+      "file_id": "00000000-0000-4000-8000-000000000002",
+      "path": "empty",
+      "size_bytes": "0",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  ],
+  "next_cursor": null
+}

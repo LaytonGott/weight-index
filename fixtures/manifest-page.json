@@ -1,0 +1,14 @@
+{
+  "snapshot_id": "55555555-5555-4555-8555-555555555555",
+  "hf_repo_id": "fixture/small",
+  "hf_commit_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "files": [
+    {
+      "file_id": "00000000-0000-4000-8000-000000000003",
+      "path": "a",
+      "size_bytes": "1",
+      "sha256": null
+    }
+  ],
+  "next_cursor": "00000000-0000-4000-8000-000000000003"
+}

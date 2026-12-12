@@ -1,0 +1,5 @@
+{
+  "invalidPaths": ["/", "/api/", "/api//x", "/api/../x", "/api/x?y", "/api/x\n", "/api/%2f"],
+  "invalidOrigins": ["http://registry.example", "https://user@host", "https://host/a", "https://host\n", "https://host:443", "https://host/"],
+  "localOrigins": ["http://localhost", "http://[::1]", "http://127.0.0.1:3000"]
+}

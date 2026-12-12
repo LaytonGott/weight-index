@@ -1,0 +1,1 @@
+CREATE INDEX "model_files_page_idx" ON "model_files" USING btree ("snapshot_id","id");

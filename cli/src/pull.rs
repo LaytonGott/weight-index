@@ -17,7 +17,13 @@ use weight_index::catalog::{ManifestFile, valid_hex, valid_id};
 
 #[derive(clap::Args)]
 pub struct Options {
+    /// Print the tracker-free magnet for an external client if mirrors fail. Peers see your IP.
     #[arg(long)]
+    magnet: bool,
+    /// Download one exact manifest path instead of the entire repository.
+    #[arg(long, conflicts_with = "magnet")]
+    file: Option<String>,
+    #[arg(long, default_value = "https://weight-index-sandy.vercel.app")]
     registry: String,
     #[arg(long)]
     snapshot: String,
@@ -279,20 +285,13 @@ pub fn run(o: Options) -> Result<()> {
     {
         return Err(INVALID);
     }
-    if p.mirrors.is_empty() {
-        if let (Some(hash), Some(uri)) = (&p.bt_v2_infohash, &p.magnet_uri)
-            && valid_hex(hash, 64)
-            && *uri == format!("magnet:?xt=urn:btmh:1220{hash}")
-        {
-            println!("Optional BitTorrent (peers see your IP): {uri}");
+    let mut files = client.manifest(&p.id)?;
+    if let Some(name) = o.file {
+        files.retain(|f| f.path == name);
+        if files.len() != 1 {
+            return Err("File not found in this revision.");
         }
-        println!(
-            "No verified HTTPS mirror. Publisher fallback:\nhf download {repo} --revision {} --local-dir ./model-{}",
-            p.hf_commit_sha, p.id
-        );
-        return Err("No files downloaded.");
     }
-    let files = client.manifest(&p.id)?;
     let sample = files.iter().max_by_key(|f| f.size_bytes).ok_or(INVALID)?;
     let mut ranked = Vec::new();
     let probe = agent(8);
@@ -310,9 +309,17 @@ pub fn run(o: Options) -> Result<()> {
         }
     }
     ranked.sort();
-    if ranked.is_empty() {
-        return Err("No reachable verified mirror.");
-    }
+    let origin = format!("https://huggingface.co/{repo}/resolve/{}/", p.hf_commit_sha);
+    let publisher = ureq::Agent::with_parts(
+        ureq::Agent::config_builder()
+            .proxy(None)
+            .https_only(true)
+            .max_redirects(6)
+            .timeout_global(Some(Duration::from_secs(86400)))
+            .build(),
+        DefaultConnector::default(),
+        PublicDns,
+    );
     fs::create_dir_all(&o.out).map_err(|_| "Cannot create output folder.")?;
     let root = o.out.canonicalize().map_err(|_| INVALID)?;
     let download = agent(86400);
@@ -331,6 +338,19 @@ pub fn run(o: Options) -> Result<()> {
             .iter()
             .any(|(_, base)| transfer(&download, base, file, &path).is_ok())
         {
+            if o.magnet
+                && let (Some(hash), Some(uri)) = (&p.bt_v2_infohash, &p.magnet_uri)
+                && valid_hex(hash, 64)
+                && *uri == format!("magnet:?xt=urn:btmh:1220{hash}")
+            {
+                println!(
+                    "Open in an external client. Peers see your IP. Rerun pull to check the files.\n{uri}"
+                );
+                return Ok(());
+            }
+            if transfer(&publisher, &origin, file, &path).is_ok() {
+                continue;
+            }
             return Err("Download incomplete or hash mismatch. Retry to resume.");
         }
     }

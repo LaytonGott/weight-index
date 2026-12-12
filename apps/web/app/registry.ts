@@ -29,6 +29,8 @@ const snapshot = z.object({
   active_seeders: count.optional(), bt_v2_infohash: hash.optional(), magnet: z.string().optional(),
 });
 const model = z.object({
+  format:z.string().default("safetensors"), variant_type:z.string().default("base"),
+  downloads:count.default(0), vram_gb_estimate:count.nullish(),
   id: z.uuid(), hf_repo_id: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]*\/[a-zA-Z0-9][a-zA-Z0-9._-]*$/), publisher: z.string(), display_name: z.string(),
   risk: z.enum(["critical", "at_risk", "healthy"]), redistribution_allowed: z.boolean(),
   license_type: z.string(), snapshots: z.tuple([snapshot]),
@@ -57,7 +59,7 @@ export const catalog = response.transform(page => ({
     const snap=m.snapshots[0];
     const eligible=m.redistribution_allowed && snap.license_type===m.license_type &&
       !!license_name && licenses.get(snap.license_type)===license_name.toLowerCase();
-    return { eligible, mirrors:eligible?snap.mirrors??[]:[], id, hf_commit_sha, file_count, files_missing_sha256, bank_ready, verified_backup_count,
+    return { format:m.format,variant:m.variant_type,downloads:m.downloads,vram:m.vram_gb_estimate,eligible, mirrors:eligible?snap.mirrors??[]:[], id, hf_commit_sha, file_count, files_missing_sha256, bank_ready, verified_backup_count,
       license_name, total_bytes, seeders: retrieval(m) ? active_seeders : undefined,
       repo: m.hf_repo_id, title: m.display_name, publisher: m.publisher, risk: m.risk };
   }),

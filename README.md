@@ -160,7 +160,7 @@ weight-index pull --registry <origin> --snapshot <uuid> --out <directory>
 weight-index advertise-mirror --registry <origin> --snapshot <uuid> --url <public-https-directory>
 ```
 
-Pull needs no node key. It contacts verified public mirrors directly and checks each SHA-256. Retry interrupted transfers with the same directory. With no mirror it prints a pinned publisher command and any available tracker-free magnet, then exits without downloading. Run a BitTorrent client only if you choose to share your address with peers.
+Pull needs no node key. It contacts verified public mirrors directly and checks each SHA-256. Retry interrupted transfers with the same directory. If mirrors fail it downloads directly from the pinned Hugging Face revision. Use `--file <path>` for one file, or `--magnet` to request an available tracker-free magnet for an external client before falling back to Hugging Face. Run a BitTorrent client only if you choose to share your address with peers.
 
 Advertising requires a registered key and explicit permission to redistribute. Mirror operators must serve the exact manifest paths relative to the directory. An independent verifier must approve the bytes before the address appears. See [community retrieval](docs/ARCHITECTURE.md#community-retrieval).
 

@@ -38,10 +38,11 @@ function Row({ model: m, open }: { model: Model, open: () => void }) {
     <td><div className="identity">
       <Publisher repo={m.repo}/>
       <div className="min-w-0"><button onClick={open} aria-label={m.title + ", " + m.repo}>{m.title}</button>
-        <span>{m.publisher} &middot; <code title={m.hf_commit_sha}>{m.hf_commit_sha.slice(0,8)}</code></span></div>
+        <span>{m.publisher} &middot; {m.format==="gguf"?"GGUF":m.format} {m.vram?" / ~"+m.vram+" GB VRAM":""} &middot; <code title={m.hf_commit_sha}>{m.hf_commit_sha.slice(0,8)}</code></span></div>
     </div></td>
     <td className="size-cell" title={m.total_bytes+" bytes"}>{bytes(m.total_bytes)}</td>
-    <td className="license">{licenseName(m.license_name)}<small className="block">{m.eligible?"Pull eligible":"Verification only"}</small></td>
+    <td className="license"><div>{licenseName(m.license_name)}</div>
+      {m.eligible?<button className="download" aria-label={"Download "+m.repo} onClick={open}>Download <span aria-hidden="true">&darr;</span></button>:<small>Verification only</small>}</td>
     <td className="copies" title="Target of 3 verified backups">
       <div className="progress">
         <CoverageRing model={m}/>
@@ -76,6 +77,11 @@ function Registry({ version, data, refresh, pending, select, finding, setFinding
   const [retry, setRetry] = useState(0);
   const search = useRef<HTMLInputElement>(null);
   const counts=data?.counts;
+  const [preserve,setPreserve]=useState(false);
+  const [memory,setMemory]=useState("");
+  const [kind,setKind]=useState("");
+  const [category,setCategory]=useState("");
+  function mode(on:boolean){setPreserve(on);setFinding(false);setSort(undefined);clear();}
   const [space,setSpace]=useState("2");
   const [unit,setUnit]=useState("TB");
   const limit=/^\d{1,7}(?:\.\d{1,3})?$/.test(space)
@@ -109,11 +115,16 @@ function Registry({ version, data, refresh, pending, select, finding, setFinding
   const models = finding ? result?.data?.filter(m => m.bank_ready && m.files_missing_sha256 === 0 &&
     m.verified_backup_count < 3 && BigInt(m.total_bytes) <= limit)
 
-    : result?.data;
+    : preserve ? result?.data : result?.data?.filter(m=>
+        (!memory || (m.vram && (memory==="48+"?m.vram>=48:m.vram<=Number(memory)))) &&
+        (!kind || m.format===kind) &&
+        (!category || (category==="coding"?/code|coding|devstral|starcoder|programmer/i.test(m.title):
+          category==="frontier"?m.variant==="base" && /^(Qwen|deepseek-ai|google|moonshotai|meta-llama|zai-org|MiniMaxAI|mistralai|Amazon-FMR)\//i.test(m.repo) && Number(m.total_bytes)>=30e9:
+          m.variant==="uncensored")));
   const ordered = sort && models ? [...models].sort((a, b) => {
     const x = BigInt(a[sort.field]), y = BigInt(b[sort.field]);
     return (x < y ? -1 : x > y ? 1 : 0) * (sort.direction === "ascending" ? 1 : -1);
-  }) : models?.slice().sort((a,b) => a.verified_backup_count-b.verified_backup_count ||
+  }) : models?.slice().sort((a,b) => (!preserve && b.downloads-a.downloads) || a.verified_backup_count-b.verified_backup_count ||
     (BigInt(a.total_bytes)<BigInt(b.total_bytes)?-1:BigInt(a.total_bytes)>BigInt(b.total_bytes)?1:a.repo.localeCompare(b.repo)));
   const lastPage = Math.max(0, Math.ceil((models?.length ?? 0) / pageSize) - 1);
   const current = Math.min(page, lastPage);
@@ -122,7 +133,7 @@ function Registry({ version, data, refresh, pending, select, finding, setFinding
     setPage(to);
   }
   function clear() {
-    setInput(""); setQuery(""); setRisk("all"); setPage(0);
+    setMemory("");setKind("");setCategory("");setInput(""); setQuery(""); setRisk("all"); setPage(0);
   }
   function sortButton(field: SortKey, label: string) {
     const active = sort?.field === field ? sort.direction : undefined;
@@ -133,6 +144,26 @@ function Registry({ version, data, refresh, pending, select, finding, setFinding
   }
   return <section className="registry" id="registry" tabIndex={-1} aria-label="Model registry">
     <div className="heading">
+      <div className="modes" role="group" aria-label="Browse models">
+        <button aria-pressed={!preserve} onClick={()=>mode(false)}>Find &amp; Run</button>
+        <button aria-pressed={preserve} onClick={()=>mode(true)}>Preserve Storage</button>
+      </div>
+      {!preserve ? <>
+        <h1>Find a model for your hardware.</h1>
+        <p>Sorted by Hugging Face downloads. Choose a GGUF file or pull a complete, checked revision.</p>
+        <div className="choices">
+          <label>VRAM<select aria-label="VRAM" value={memory} onChange={e=>{setMemory(e.target.value);setPage(0);}}>
+            <option value="">Any capacity</option>{["8","12","16","24","48","48+"].map(v=><option key={v} value={v}>{v==="48+"?"48 GB+":"Up to "+v+" GB"}</option>)}
+          </select></label>
+          <label>Format<select aria-label="Format" value={kind} onChange={e=>{setKind(e.target.value);setPage(0);}}>
+            <option value="">All formats</option><option value="gguf">GGUF</option><option value="safetensors">Safetensors</option>
+          </select></label>
+          <label>Category<select aria-label="Category" value={category} onChange={e=>{setCategory(e.target.value);setPage(0);}}>
+            <option value="">All categories</option><option value="uncensored">Uncensored / Abliterated</option><option value="frontier">Frontier Base</option><option value="coding">Coding</option>
+          </select></label>
+        </div>
+        <p className="estimate">VRAM estimates use the smallest GGUF or full weights. Longer contexts need more memory. Size includes every file.</p>
+      </> : <>
       <h1>Help keep open AI models available.</h1>
       <p className="purpose">{pending ? <span role="status">Loading statistics...</span> :
         !counts ? <span role="alert">Statistics unavailable. <button onClick={refresh}>Retry</button></span> :
@@ -150,7 +181,7 @@ function Registry({ version, data, refresh, pending, select, finding, setFinding
         <li>Choose an endangered model that fits your drive.</li>
         <li>Get the pinned files from a mirror or publisher.</li>
         <li>Verify your local copy with weight-index.</li>
-      </ol>
+      </ol></>}
     </div>
     <div className="board-title">
       <h2 aria-live="polite">{finding ? badSpace || loading || !ordered || invalid ? "Matching models" :
@@ -178,7 +209,7 @@ function Registry({ version, data, refresh, pending, select, finding, setFinding
         <button className="secondary" onClick={() => setRetry(n => n+1)}>Try again</button></div> :
       !ordered.length ? <div className="empty" role="status">
         {finding && !query ? <>No ready models fit this budget. Try more space or check the full registry.</> :
-        query || risk !== "all" ? <>No matching models<button className="secondary" onClick={clear}>Clear filters</button></>
+        query || memory || kind || category || risk !== "all" ? <>No matching models<button className="secondary" onClick={clear}>Clear filters</button></>
           : <>No models yet<p>Sealed revisions will appear here after import.</p></>}</div> :
       <div className="ledger">
         <table aria-label="Current model revisions">

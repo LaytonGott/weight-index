@@ -165,6 +165,8 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
           await text("Loading models...");
         } finally { await lock.query("ROLLBACK"); lock.release(); }
         await page.getByText("No models yet").waitFor();
+        assert.equal(await button("Find & Run").getAttribute("aria-pressed"),"true");
+        await button("Preserve Storage").click();
         await button("Find models to preserve").click();
         await button("Show all models").click();
         await page.getByText("No models yet").waitFor();
@@ -179,6 +181,10 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
         await button("Shared, Example/Shared").waitFor();
         await button("Retry").click();
         await text("4 verified backups");
+        await button("Find & Run").click();
+        await page.getByLabel("Format",{exact:true}).selectOption("gguf");
+        await page.getByText("No matching models").waitFor();
+        await button("Preserve Storage").click();
         await text("2 models have no verified backups.");
         assert.deepEqual(await page.locator(".network li").allTextContents(),
           ["4 verified backups","16.4 KB verified storage","1 active seeder"]);
@@ -283,7 +289,9 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
         await file.focus();
         await page.keyboard.press("Enter");
         await text(checksum);
-        assert.equal(await dialog.locator(".manifest li").textContent(), "fixture.bin (4.1 KB)" + checksum);
+        assert.equal(await dialog.locator(".manifest li details").textContent(), "fixture.bin (4.1 KB)" + checksum);
+        assert.equal(await dialog.getByRole("link",{name:"Download file",exact:true}).getAttribute("href"),
+          "https://huggingface.co/Example/Shared/resolve/"+"b".repeat(40)+"/fixture.bin?download=true");
         await button("Copy SHA-256").click();
         assert.equal(await page.evaluate(() => navigator.clipboard.readText()),checksum);
         await button("Copy magnet").click();
@@ -436,11 +444,16 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
         }
         await page.getByRole("button",{name:/Refresh registry/}).click();
         await button("Next").waitFor();
-        const rows = page.locator("tbody tr button");
+        const rows = page.locator("tbody tr .identity button");
         const first = await rows.allTextContents();
         assert.equal(first.length,10);
         await rows.last().focus();
         await page.keyboard.press("Tab");
+        const downloadButton=page.locator("tbody tr").last().locator(".download");
+        if(await downloadButton.count()){
+          assert.ok(await downloadButton.evaluate(el=>el===document.activeElement));
+          await page.keyboard.press("Tab");
+        }
         await focused("Next");
         await page.keyboard.press("Enter");
         await page.locator("tbody tr").first().waitFor();

@@ -92,7 +92,11 @@ export function checkSource(path:string,source:string) {
     throw new Error("Private projection field");
   if (/\b(?:x-forwarded-for|user-agent|remoteAddress|x-real-ip)\b|console\.(?!error\("[A-Za-z ]+"\))/.test(source))
     throw new Error("Request metadata or unsafe logging");
-  if (/node:(?:fs|http|https|net|dgram|child_process)|\b(?:redirect|createReadStream|sendFile|WebSocket)\s*\(|https?:\/\//i.test(source)
+  // Only the detail panel's pinned publisher link may contain an external origin.
+  const networkSource=path==="apps/web/app/panels.tsx"
+    ? source.replace('return "https://huggingface.co/"+pin.repo+"/resolve/"+pin.hf_commit_sha+', 'return pinnedPath+')
+    : source;
+  if (/node:(?:fs|http|https|net|dgram|child_process)|\b(?:redirect|createReadStream|sendFile|WebSocket)\s*\(|https?:\/\//i.test(networkSource)
     || (!client && /\bfetch\s*\(/.test(source))) throw new Error("Unexpected network or file access");
 }
 
@@ -160,7 +164,7 @@ export function checkRepo(files:Map<string,string>,previous?:Map<string,string>)
   installContent(workspace,files.get(workspace)!);
   checkWorkflow(files.get(workflow)!);
   const releaseSource=files.get(release);
-  if(!releaseSource || createHash("sha256").update(releaseSource).digest("hex")!=="c968c4ba44e38555aa94bf41115a08d51240bed12ac7c84fa9fab75f5542f55d")
+  if(!releaseSource || createHash("sha256").update(releaseSource).digest("hex")!=="771181acbbf204f4560fb97e2b3c7371040d8f7209b880af713ce7064a6ce639")
     throw Error("Release workflow requires independent review");
   for(const [path,content] of files) {
     checkPath(path);

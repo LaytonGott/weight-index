@@ -25,6 +25,13 @@ try {
       console.log("Indexed",rev.model.hfRepoId);
     }));
   }
+  for(let i=0;i<rows.length;i+=6){
+    await Promise.all(rows.slice(i,i+6).map(async pin=>{
+      const {model:m}=await fetchRevision({repo:pin.repo,originCountry:pin.origin_country??""},pin.commit);
+      await pool.query("UPDATE models SET format=$1,variant_type=$2,vram_gb_estimate=$3,downloads=$4 WHERE hf_repo_id=$5 AND current_hf_commit_sha=$6",
+        [m.format,m.variantType,m.vramGbEstimate,m.downloads,pin.repo,pin.commit]);
+    }));
+  }
   if(!process.argv.includes("--metadata-only")){
     for(const pin of [...rows,...revisions.map(r=>({repo:r.model.hfRepoId,commit:r.commit}))]){
       try { await completePin(db,pin,0); }

@@ -301,3 +301,23 @@ dialog code { font-size:12px; line-height:1.65; white-space:pre-wrap; user-selec
 }
 
 .private-copy { display:block; color:var(--ink-2); margin:16px 0; font-size:14px; }
+
+.modes,.choices {display:flex;flex-wrap:wrap;gap:12px 26px}
+.modes {border-bottom:1px solid #dae1e8;margin-bottom:26px}
+.modes button {font-weight:500;padding:10px 0;color:var(--ink-3);border-bottom:2px solid transparent}
+.modes button[aria-pressed=true]{color:var(--blue);border-color:currentColor}
+.choices {margin:24px 0 12px;gap:14px;max-width:760px}
+.choices label {display:grid;gap:5px;flex:1 1 175px;font-size:13px;font-weight:500;min-width:0}
+.choices select {border:1px solid #ccd5df;padding:9px 12px;border-radius:8px;font-size:15px;font-weight:400;background:var(--surface);width:100%;cursor:pointer}
+.heading .estimate {font-size:13px;color:var(--ink-3)}
+td.license {line-height:1.45;padding-right:8px;overflow-wrap:anywhere}
+.license small,.download {display:block;white-space:nowrap;font-size:12px;margin-top:4px}
+.download,.manifest a {color:var(--blue);position:relative;font-weight:500}
+.download:hover,.manifest a:hover {text-decoration:underline}
+@media(max-width:767px){
+ td.license {display:flex;align-items:center;flex-wrap:wrap;gap:3px 12px;grid-column:1/-1;grid-row:3;margin-left:38px}
+ .license small,.download {margin:0}
+ .choices select {font-size:16px}
+ .modes {font-size:14px;gap:18px}
+}
+.quant {width:100%;padding:9px;border:1px solid #ccd5df;border-radius:6px} dialog a.download {font-size:14px;margin:10px 0;overflow-wrap:anywhere}

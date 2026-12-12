@@ -1022,7 +1022,7 @@ dependencies = [
 
 [[package]]
 name = "weight-index"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "clap",
  "ed25519-dalek",

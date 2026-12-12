@@ -183,6 +183,13 @@
       "when": 1797114342779,
       "tag": "0025_snapshot_mirrors",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1797118036728,
+      "tag": "0026_hub",
+      "breakpoints": true
     }
   ]
 }

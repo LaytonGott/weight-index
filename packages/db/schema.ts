@@ -118,6 +118,10 @@ export const models = pgTable(
   {
     id: uuid("id").primaryKey().defaultRandom(),
     /** Hugging Face repo id, e.g. "org/name". */
+    format: text("format",{enum:["safetensors","gguf","exl2","fp8"]}).notNull().default("safetensors"),
+    variantType: text("variant_type",{enum:["base","instruct","quant","uncensored"]}).notNull().default("base"),
+    vramGbEstimate: integer("vram_gb_estimate"),
+    downloads: bigint("downloads",{mode:"number"}).notNull().default(0),
     hfRepoId: text("hf_repo_id").notNull(),
     displayName: text("display_name").notNull(),
     /** Publishing organization (not a person's PII). */

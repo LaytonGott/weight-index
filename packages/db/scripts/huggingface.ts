@@ -17,6 +17,7 @@ const license = z.string().regex(/^[a-zA-Z0-9.+_-]{1,80}$/);
 const revision = z.object({
   id: repoId,
   sha: sha1,
+  downloads: bytes.optional(),
   tags: z.array(z.string()).optional(),
   gated: z.unknown().optional(),
   cardData: z.object({
@@ -75,9 +76,20 @@ export function parseRevision(entry: typeof seeds[number], payload: unknown) {
     && (data.gated === undefined || data.gated === false);
   const [publisher, displayName] = data.id.split("/");
   if (!publisher || !displayName) throw new Error("Invalid repository");
+  const gguf=files.filter(f=>/\.gguf$/i.test(f.path)&& !/mmproj|imatrix/i.test(f.path));
+  const format:Model["format"]=gguf.length?"gguf":/exl2/i.test(displayName)?"exl2":/fp8/i.test(displayName)?"fp8":"safetensors";
+  const variantType:Model["variantType"]=/abliter|uncensored|unfiltered/i.test(displayName)?"uncensored":
+    format!=="safetensors"?"quant":/instruct|chat|[-_]it\b/i.test(displayName)?"instruct":"base";
+  const groups=new Map<string,number>();
+  for(const file of gguf){
+    const name=file.path.replace(/-\d{5}-of-\d{5}\.gguf$/i,".gguf");
+    groups.set(name,(groups.get(name)??0)+file.sizeBytes);
+  }
+  const size=gguf.length?Math.min(...groups.values()):files.filter(f=>f.path.endsWith(".safetensors")).reduce((sum,f)=>sum+f.sizeBytes,0);
   return {
     model: {
-      hfRepoId: data.id, displayName, publisher, originCountry: entry.originCountry,
+      format,variantType,vramGbEstimate:size?Math.ceil(size/1e9*1.1)+1:null,downloads:data.downloads??0,
+      hfRepoId: data.id, displayName, publisher, originCountry: entry.originCountry || null,
       redistributionAllowed,
       licenseName, licenseType: licenses.get(licenseName?.toLowerCase() ?? "") ?? "unknown" as const,
     },

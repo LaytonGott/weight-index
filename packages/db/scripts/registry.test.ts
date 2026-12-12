@@ -200,3 +200,13 @@ test("only official publisher candidates, no adapters or quantized repacks",()=>
  for(const name of ["fake/Qwen","Qwen/a/GGUF","Qwen/m-GGUF","Qwen/m-AWQ","Qwen/test","Qwen/a-LoRA","Qwen/adapter","Qwen/../b"])
    assert.equal(canonical(name,"Qwen"),false);
 });
+
+test("GGUF VRAM groups shards, excludes importance matrices and keeps gated builds private",()=>{
+ const repo="lab/model-abliterated-GGUF";
+ const siblings=["q4-00001-of-00002.gguf","q4-00002-of-00002.gguf","imatrix.gguf"].map(rfilename=>({...weights,rfilename}));
+ const {model}=parseRevision({...entry,repo},{...payload,id:repo,siblings,gated:"manual"});
+ assert.equal(model.format,"gguf");
+ assert.equal(model.variantType,"uncensored");
+ assert.equal(model.vramGbEstimate,12);
+ assert.equal(model.redistributionAllowed,false);
+});

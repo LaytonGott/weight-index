@@ -161,6 +161,32 @@ function Retrieval({ pin }: { pin: Model }) {
   </section>;
 }
 
+function direct(pin:Model,path:string){
+  if(!pin.eligible || path.split("/").some(p=>!p||p==="."||p===".."||p.includes("\\")))return;
+  return "https://huggingface.co/"+pin.repo+"/resolve/"+pin.hf_commit_sha+"/"+path.split("/").map(encodeURIComponent).join("/")+"?download=true";
+}
+
+function QuantFiles({pin,command}:{pin:Model,command:string}){
+  const [cursor,setCursor]=useState("");
+  const [choice,setChoice]=useState("");
+  const page=useRead("/api/manifest?snapshot_id="+pin.id+"&limit=100"+(cursor?"&cursor="+cursor:""),manifest,0)?.data;
+  if(!page || page.snapshot_id!==pin.id || page.hf_repo_id!==pin.repo || page.hf_commit_sha!==pin.hf_commit_sha)return <p>See individual downloads in Files.</p>;
+  const files=page.files.filter(f=>f.sha256 && /\.gguf$/i.test(f.path)).sort((a,b)=>a.path.localeCompare(b.path));
+  const file=files.find(f=>f.path===choice)??files.find(f=>/q4_k_m/i.test(f.path))??files[0];
+  return <>
+    {file && <>
+      <select className="quant" aria-label="GGUF file" value={file.path} onChange={e=>setChoice(e.target.value)}>
+        {files.map(f=><option key={f.file_id} value={f.path}>{f.path} ({bytes(f.size_bytes)})</option>)}
+      </select>
+      <a className="download" href={direct(pin,file.path)} rel="noreferrer">Download GGUF ({bytes(file.size_bytes)})</a>
+      {/-\d+-of-\d+/i.test(file.path)&&<p>This is one shard. Download all parts of this quant.</p>}
+      {/^[a-z0-9_./+-]+$/i.test(file.path)&&!file.path.startsWith("-")&&!pin.files_missing_sha256&&<CopyValue label="single file command" text={command+" --file "+file.path}/>}
+    </>}
+    {page.next_cursor&&<button onClick={()=>setCursor(page.next_cursor!)}>More files</button>}
+    {cursor&&<button onClick={()=>setCursor("")}>First files</button>}
+  </>;
+}
+
 function Files({ pin }: { pin: Model }) {
   const [pages, setPages] = useState<string[]>([]);
   const [version, setVersion] = useState(0);
@@ -179,6 +205,7 @@ function Files({ pin }: { pin: Model }) {
         <summary><File size={15} aria-hidden="true"/><bdi>{f.path}</bdi> <span>({bytes(f.size_bytes)})</span><ChevronRight size={14}/></summary>
         {f.sha256 ? <CopyValue text={f.sha256} label="SHA-256"/> : <p>SHA-256 pending</p>}
       </details>
+      {pin.eligible && f.sha256 && <a href={direct(pin,f.path)} rel="noreferrer">Download file</a>}
     </li>)}</ul>
     {(next || cursor) && <div className="paging"><span>Page {pages.length+1}</span>
       <button disabled={!cursor} onClick={() => { document.getElementById("files")?.focus(); setPages(p => p.slice(0,-1)); }}>Previous files</button>
@@ -204,6 +231,7 @@ export function Details({ pin }: { pin: Model }) {
   const [space,setSpace]=useState(String(minimum));
   const budget=/^[1-9]\d{0,6}$/.test(space)?BigInt(space):0n;
   const folder="./model-"+pin.id;
+  const pull="weight-index pull --registry "+origin+" --snapshot "+pin.id+" --out "+folder;
   const verify="weight-index verify --registry "+origin+" --snapshot "+pin.id+" --root "+folder;
   const register="weight-index register --registry "+origin+" --bytes "+budget*1000000000n;
   return <>
@@ -227,11 +255,13 @@ export function Details({ pin }: { pin: Model }) {
         "Verification is paused until new challenges are available."}</p>}
       {pin.eligible && origin ? <>
         <h3>Download / Retrieve</h3>
-        <p>Pull checks each file against this revision. Mirrors see your network address.</p>
-        <CopyValue label="pull command" text={"weight-index pull --registry "+origin+" --snapshot "+pin.id+" --out "+folder}/>
+        {pin.format==="gguf"&&<QuantFiles pin={pin} command={pull}/>}
+        <p>Pull downloads the entire revision ({bytes(pin.total_bytes)}) from verified mirrors or Hugging Face and checks each SHA-256. The source sees your IP.</p>
+        {!pin.files_missing_sha256 && <CopyValue label="pull command" text={pull}/>}
+        <a className="download" href="#files">Download individual files</a>
         {pin.mirrors.length ? <><h4>Verified HTTPS mirrors</h4>
           {pin.mirrors.map(base=><CopyValue key={base} label="mirror URL" text={base}/>)}</> :
-          <p>No verified HTTPS mirrors yet. Use the publisher command below.</p>}
+          <p>No verified HTTPS mirrors yet. Pull uses the pinned Hugging Face revision.</p>}
         <Retrieval pin={pin}/>
       </> : <strong className="private-copy">Verification only. Direct mirrors disabled by model license.</strong>}
       {pin.eligible && <>

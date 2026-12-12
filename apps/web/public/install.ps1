@@ -2,7 +2,7 @@ $ErrorActionPreference = 'Stop'
 if ([Environment]::OSVersion.Platform -ne 'Win32NT' -or ($env:PROCESSOR_ARCHITECTURE -ne 'AMD64' -and $env:PROCESSOR_ARCHITEW6432 -ne 'AMD64')) {
     throw 'This installer requires Windows x86_64.'
 }
-$base = 'https://github.com/LaytonGott/weight-index/releases/download/v0.1.0'
+$base = 'https://github.com/LaytonGott/weight-index/releases/download/v0.1.1'
 $asset = 'weight-index-windows-x86_64.exe'
 $bin = Join-Path $HOME '.local\bin'
 $null = New-Item -ItemType Directory -Path $bin -Force

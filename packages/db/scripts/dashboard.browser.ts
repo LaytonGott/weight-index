@@ -173,16 +173,17 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
         await button("Retry").click();
         await text("4 verified backups");
         await text("2 of 4 tracked models have a verified backup.");
-        assert.deepEqual(await page.locator(".card strong").allTextContents(),["16.4 KB","1","1","2","1"]);
-        assert.deepEqual(await page.locator(".coverage i").evaluateAll(items=>items.map(el=>el.className)),
-          ["critical","critical","at_risk","healthy"]);
+        assert.deepEqual(await page.locator(".network li").allTextContents(),
+          ["4 verified backups","16.4 KB verified storage","1 active seeder"]);
+        assert.deepEqual((await page.locator("tbody .status").allTextContents()).sort(),
+          ["At risk","Critical","Critical","Healthy"]);
         assert.deepEqual(await page.locator(".filters span").allTextContents(),["4","2","1","1"]);
         await text("4 models · 16.4 KB total");
         await button("Shared, Example/Shared").waitFor();
         assert.equal(await page.locator("tbody tr").count(),4);
         assert.equal(await page.locator("tr").filter({hasText:"Shared"}).locator(".seeds").innerText(),"1");
         assert.equal(await page.locator("tr").filter({hasText:"Restricted"}).locator(".seeds").innerText(),"0");
-        assert.equal(await page.locator(".bars .filled").count(),4);
+        assert.equal(await page.locator(".segments .filled").count(),4);
         if (process.env.UI_CAPTURE === "1") await page.screenshot({path:join(web,".next/desktop.png")});
         const focused = async (name:string) => assert.ok(await button(name).evaluate(el => el === document.activeElement),name);
         const search = page.getByRole("textbox",{name:"Search models"});
@@ -306,7 +307,7 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
           await page.setViewportSize({width,height:800});
           const fits = () => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
           assert.ok(await fits());
-          const bounds = await page.locator("tbody tr, .cards, .card, .tools").evaluateAll(items =>
+          const bounds = await page.locator("tbody tr, .network, .sync, .search, .filters, .heading, .tools").evaluateAll(items =>
             items.map(el => el.getBoundingClientRect().right <= innerWidth && el.scrollWidth <= el.clientWidth));
           assert.equal(bounds.length,10);
           assert.ok(bounds.every(Boolean));
@@ -390,23 +391,55 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
         await page.locator("tbody tr").first().click({position:{x:16,y:16}});
         await text("Example/Restricted");
         await button("Close").click();
-        for (const repo of ["deepseek-ai/DeepSeek-V3-Base", "Qwen/Qwen2.5-72B", "mistralai/Mixtral-8x22B-v0.1",
-          "google/gemma-2-27b", "meta-llama/Llama-3.1-70B", "LiquidAI/LFM3-1.7B", "google-other/Other"]) {
+        // Synthetic sizes make the ten logo cases sort together. Only the one-byte fixture has a trusted digest.
+        const samples = [
+          ["deepseek-ai/DeepSeek-V3-Base","deepseek-color", 670, "deepseek"],
+          ["Qwen/Qwen2.5-72B","qwen-color", 144, "qwen"],
+          ["meta-llama/Llama-3.1-70B","meta-color", 140, "llama3.1"],
+          ["mistralai/Mixtral-8x22B-v0.1","mistral-color", 281, "apache-2.0"],
+          ["google/gemma-2-27b","gemma-color", 54, "gemma"],
+          ["LiquidAI/LFM3-1.7B","liquid", 3.4, "lfm1.0"],
+          ["mistralai/Mistral-7B-v0.3","mistral-color", 14, "apache-2.0"],
+          ["meta-llama/Llama-3.2-3B","meta-color", 6, "llama3.2"],
+          ["Qwen/Qwen2.5-7B","qwen-color", 15, "apache-2.0"],
+          ["deepseek-ai/DeepSeek-V2-Lite","deepseek-color", 32, "deepseek"],
+          ["google-other/Other",null,0,"apache-2.0"],
+        ] as const;
+        for (const [repo,,size,license] of samples) {
           await saveRevision(pg.db,parseRevision({repo,originCountry:"US"}, {
-            id:repo,sha:"f".repeat(40),cardData:{license:"apache-2.0"},siblings:[{rfilename:"file",size:1,
-              blobId:"e".repeat(40),lfs:{size:1,sha256:sha(Buffer.from("x"))}}],
+            id:repo,sha:"f".repeat(40),cardData:{license},siblings:[
+              {rfilename:"file",size:1,blobId:"e".repeat(40),lfs:{size:1,sha256:sha(Buffer.from("x"))}},
+              {rfilename:"fixture",size:size*1_000_000_000,blobId:"d".repeat(40)},
+            ],
           }));
         }
         await search.fill("google");
         await button("Other, google-other/Other").waitFor();
         assert.equal(await page.locator("tbody tr").count(),2);
-        assert.equal(await page.locator("tr").filter({hasText:"google-other"}).locator(".avatar svg").count(),0);
-        assert.equal(await page.locator("tr").filter({hasText:"gemma-2-27b"}).locator(".avatar svg").count(),1);
+        assert.equal(await page.locator("tr").filter({hasText:"google-other"}).locator(".avatar img").count(),0);
+        assert.equal(await page.locator("tr").filter({hasText:"gemma-2-27b"}).locator(".avatar img").count(),1);
         await search.fill("Mixtral");
         await button("Mixtral-8x22B-v0.1, mistralai/Mixtral-8x22B-v0.1").waitFor();
+        await search.fill("");
+        await button("Refresh registry").click();
+        await button("Next").waitFor();
+        await sizeSort.click();
+        await sizeSort.click();
+        for (const [repo,logo] of samples) {
+          if (!logo) continue;
+          const row = page.getByRole("row").filter({has:button(repo.split("/")[1] + ", " + repo)});
+          const image = row.locator(".avatar img");
+          assert.equal(await image.getAttribute("src"), "/logos/" + logo + ".svg");
+          await image.evaluate(async el => { await (el as HTMLImageElement).decode(); });
+        }
+        await sizeSort.evaluate(el => (el as HTMLElement).blur());
         for (const width of [320,390,768,791,961,1151,1440]) {
           await page.setViewportSize({width,height:850});
-          assert.deepEqual(await page.locator(".top .wrap, .heading, .card, .tools, tbody tr, .identity").evaluateAll(
+          if (process.env.UI_CAPTURE === "1" && [320,390,768,1440].includes(width)) {
+            await page.evaluate(() => window.scrollTo(0,0));
+            await page.screenshot({path:join(web,`.next/registry-${width}.png`)});
+          }
+          assert.deepEqual(await page.locator(".top .wrap, .heading, .network, .sync, .filters, .search, .tools, tbody tr, .identity").evaluateAll(
             els => els.filter(el => el.scrollWidth > el.clientWidth || el.getBoundingClientRect().right > innerWidth)
               .map(el => el.className)),[],`Overflow at ${width}px`);
         }

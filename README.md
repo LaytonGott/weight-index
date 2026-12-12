@@ -40,11 +40,11 @@ Migration 0009 requires a dedicated Postgres cluster and a migration account wit
 
 Use migrations so the database installs the snapshot and challenge triggers. Give the importer only the table privileges it needs. Keep schema ownership and migration privileges separate. Runtime roles must have no DDL or TRUNCATE privileges. Reserve supplemental checksum inserts for the trusted verifier.
 
-The [seed list](packages/db/scripts/models.json) covers 16 models from Qwen, DeepSeek, Llama, Mistral, Gemma and Liquid AI. Country codes describe publishers. The importer calls the public Hugging Face revision API with `blobs=true` to get the main commit, model card license metadata and complete file manifest together. No Hugging Face token or file downloads are needed.
+The [seed list](packages/db/scripts/models.json) covers 16 models from Qwen, DeepSeek, Llama, Mistral, Gemma and Liquid AI. Country codes describe publishers. The importer calls the public Hugging Face revision API with `blobs=true` to get the main commit, model card license metadata and complete file manifest together. The private importer fetches ordinary Git files to verify their blob identities and compute supplemental SHA-256 values. Use HF_TOKEN for gated repositories you can access.
 
-Each model runs in one transaction. A new commit creates a sealed snapshot. Reruns update model metadata and skip sealed revisions. A failed model leaves no partial import. The command continues and exits nonzero if any model failed. Rerun after transient failures.
+Metadata and supplemental checksums use separate transactions per model. A new commit creates a sealed snapshot. Reruns update model metadata and skip sealed revisions. A failed model leaves no partial import. The command continues and exits nonzero if any model failed. Rerun after transient failures.
 
-LFS pointers supply SHA-256. Ordinary git files have a blob SHA-1 and a null SHA-256. Each snapshot preserves the license and publisher country observed at import. License labels reflect upstream metadata and may be unknown. Check the publisher's terms for the exact revision before using a model. Registry inclusion grants no rights.
+LFS pointers supply SHA-256. Ordinary Git files keep their original blob SHA-1. Additional SHA-256 values are stored separately. Run `pnpm ingest:hf --pinned` to backfill existing pins. Run `pnpm bank:remote` to add four challenges per nonempty file from trusted HF origin bytes. Both commands load missing variables from the root .env. See the [remote trust boundary](docs/ARCHITECTURE.md#remote-operator). Each snapshot preserves the license and publisher country observed at import. License labels reflect upstream metadata and may be unknown. Check the publisher's terms for the exact revision before using a model. Registry inclusion grants no rights.
 
 ## Register a node
 

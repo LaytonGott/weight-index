@@ -49,7 +49,7 @@ async function openOriginal(root: string, file: ModelFile) {
 }
 
 // Rejection sampling covers the full safe integer range without modulo bias.
-function randomOffset(size: number, length: number) {
+export function randomOffset(size: number, length: number) {
   const count = BigInt(size - length) + 1n;
   const space = 1n << 64n;
   const cutoff = space - space % count;
@@ -58,7 +58,7 @@ function randomOffset(size: number, length: number) {
   return Number(value % count);
 }
 
-function matches(actual: string, expected: string) {
+export function matches(actual: string, expected: string) {
   return timingSafeEqual(Buffer.from(actual, "hex"), Buffer.from(expected, "hex"));
 }
 
@@ -136,6 +136,11 @@ export async function buildBank(db: NodePgDatabase, snapshotId: string, director
     proofs.push(...result.proofs);
     if (!file.sha256) supplements.push({ fileId: file.id, sha256: result.digest });
   }
+  await publishBank(db,supplements,proofs);
+  return { files: files.length, challenges: proofs.length };
+}
+
+export async function publishBank(db: NodePgDatabase, supplements: {fileId:string;sha256:string}[], proofs: NewVerificationChallenge[]) {
   await db.transaction(async tx => {
     for (const item of supplements) {
       await tx.insert(fileChecksums).values(item).onConflictDoNothing();
@@ -146,5 +151,4 @@ export async function buildBank(db: NodePgDatabase, snapshotId: string, director
       await tx.insert(verificationChallenges).values(proofs.slice(i, i + 500));
     }
   });
-  return { files: files.length, challenges: proofs.length };
 }

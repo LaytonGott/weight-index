@@ -169,6 +169,13 @@
       "when": 1797030260172,
       "tag": "0023_profile_status",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1797111786628,
+      "tag": "0024_public_bank_readiness",
+      "breakpoints": true
     }
   ]
 }

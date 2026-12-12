@@ -39,7 +39,7 @@ function CopyValue({ text, label = "command" }: { text: string, label?: string }
   </div>;
 }
 
-// Never put paths, names or other free-form catalog fields in shell commands.
+// Shell arguments below are restricted to validated repo IDs, hashes, UUIDs and numeric budgets.
 function registryOrigin() {
   const origin = location.origin;
   return /^(https:\/\/[a-z0-9.-]+|http:\/\/(127\.0\.0\.1|localhost))(:[0-9]+)?$/.test(origin)
@@ -186,70 +186,61 @@ function Revision({ pin }: { pin: Model }) {
     <summary>Revision details<ChevronRight size={16}/></summary>
     <h4>Hugging Face repository</h4>
     <CopyValue text={pin.repo} label="repository"/>
-    <h4>Hugging Face commit</h4>
-    <CopyValue text={pin.hf_commit_sha} label="commit"/>
     <h4>Snapshot ID</h4>
     <CopyValue text={pin.id} label="snapshot ID"/>
   </details>;
 }
 
-export function Details({ pin, find }: { pin: Model, find: () => void }) {
-  const [view, setView] = useState<"overview" | "verify" | "setup">("overview");
-  const heading = useRef<HTMLHeadingElement>(null);
+export function Details({ pin }: { pin: Model }) {
   const origin = registryOrigin();
   const copies = pin.verified_backup_count;
   const needed = 3 - copies;
-  function navigate(to: typeof view) {
-    setView(to);
-    heading.current?.focus({ preventScroll: true });
-    heading.current?.closest(".panel-body")?.scrollTo(0,0);
-  }
+  const minimum=(BigInt(pin.total_bytes)+999999999n)/1000000000n;
+  const [space,setSpace]=useState(String(minimum));
+  const budget=/^[1-9]\d{0,6}$/.test(space)?BigInt(space):0n;
+  const folder="../model-"+pin.id;
+  const verify="cargo run --locked -- verify --registry "+origin+" --snapshot "+pin.id+" --root "+folder;
+  const register="cargo run --locked -- register --registry "+origin+" --bytes "+budget*1000000000n;
   return <>
-    {view !== "overview" && <button className="help" onClick={() => navigate(view === "setup" ? "verify" : "overview")}>
-      <ArrowLeft size={16}/>{view === "setup" ? "Back to verification" : "Back to model"}
-    </button>}
     <div className="model-title">
       <Publisher repo={pin.repo}/>
       <div>
-        <h2 ref={heading} tabIndex={-1} id="panel-title"><bdi>{pin.title}</bdi></h2>
+        <h2 tabIndex={-1} id="panel-title"><bdi>{pin.title}</bdi></h2>
         <p><bdi>{pin.publisher}</bdi> &middot; {bytes(pin.total_bytes)} &middot; {licenseName(pin.license_name)}</p>
       </div>
     </div>
-    <div hidden={view !== "overview"}>
+    <div>
       <div className="preservation">
         <CoverageRing model={pin} size={28}/>
         <div>
           <strong>{copies} verified {copies === 1 ? "backup" : "backups"}</strong>
           <p><span className={pin.risk}>{risks[pin.risk]}</span> &middot; {needed > 0 ? needed + " more needed" : "Target reached"}</p>
         </div>
-        {!pin.files_missing_sha256 && origin && <button className="action" onClick={() => navigate("verify")}>Verify a copy<ArrowRight size={16}/></button>}
       </div>
-      {pin.files_missing_sha256 > 0 ? <>
-        <p>Waiting for {pin.files_missing_sha256} trusted {pin.files_missing_sha256 === 1 ? "checksum" : "checksums"}.</p>
-        <p>We can’t verify your copy until we have a checksum for every file. There’s nothing to fix on your end.</p>
-        <button className="help" onClick={find}>Find another model to back up<ArrowRight size={15}/></button>
-      </> : !origin && <p>Use HTTPS for CLI instructions.</p>}
+      {!pin.bank_ready && <p role="status">{pin.files_missing_sha256 ?
+        "Waiting for "+pin.files_missing_sha256+" trusted "+(pin.files_missing_sha256===1?"checksum.":"checksums.") :
+        "Verification is paused until new challenges are available."}</p>}
+      <h3>1. Download from Hugging Face</h3>
+      <p>Check the license and request access if needed. Install Rust and the Hugging Face CLI. Run these commands from a checkout of LaytonGott/weight-index.</p>
+      <CopyValue label="download command" text={"hf download "+pin.repo+" --revision "+pin.hf_commit_sha+" --local-dir "+folder}/>
+      <h4>Pinned commit</h4>
+      <CopyValue text={pin.hf_commit_sha} label="commit"/>
+      <h3>2. Verify your copy</h3>
+      {pin.files_missing_sha256 || !pin.bank_ready ? <p>This revision cannot count toward the board yet. Wait for verification before setting up a new copy.</p> :
+        !origin ? <p>Use HTTPS for CLI instructions.</p> : <>
+        <p>Keep the downloaded folder read-only. New contributors run all three commands once. Already registered? Run only the last line.</p>
+        <label className="budget">Available space <input inputMode="numeric" value={space} maxLength={7}
+          aria-invalid={budget<minimum||budget>9007199n} onChange={e=>setSpace(e.target.value)}/> GB</label>
+        {budget>=minimum && budget<=9007199n ?
+          <CopyValue label="verification commands" text={["cargo run --locked -- init",register,verify].join("\n")}/> :
+          <p role="alert">Enter a whole number from {String(minimum)} to 9,007,199 GB.</p>}
+        <p>After the checks pass, refresh the registry to see the count. Keep your private key safe and renew proofs within 30 days.</p>
+      </>}
       <h3 id="files" tabIndex={-1}>Files <span>({pin.file_count})</span></h3>
       <p className="hint">Select a file to view or copy its SHA-256.</p>
       <Files pin={pin}/>
       <Revision pin={pin}/>
       <Retrieval pin={pin}/>
     </div>
-    {view === "verify" && origin && <>
-      <h3>Verify a local copy</h3>
-      <p>Find this repository on Hugging Face and check the publisher’s terms. Save {pin.file_count === 1 ? "the file" : "all " + pin.file_count + " files"} from the commit below in a dedicated, read-only folder.</p>
-      <CopyValue text={pin.repo} label="repository"/>
-      <h4>Match this Hugging Face commit</h4>
-      <CopyValue text={pin.hf_commit_sha} label="commit"/>
-      <button className="help" onClick={() => navigate("setup")}>First time? Set up a node<ArrowRight size={15}/></button>
-      <h4>Run from the weight-index repository</h4>
-      <p>Use your registered key. Replace <code>./model</code> with your folder path. Keep the key outside that folder.</p>
-      <CopyValue text={"cargo run --locked -- verify --registry " + origin + " --snapshot " + pin.id + " --root ./model"}/>
-      <p>After all checks pass, close this view and refresh the registry to see the updated count.</p>
-    </>}
-    {view === "setup" && <>
-      <Setup pin={pin}/>
-      <button className="action" onClick={() => navigate("verify")}>Continue to verification<ArrowRight size={16}/></button>
-    </>}
   </>;
 }

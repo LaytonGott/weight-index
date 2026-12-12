@@ -23,12 +23,12 @@ export const stats = z.object({
 export type Stats = z.output<typeof stats>;
 const snapshot = z.object({
   id: z.uuid(), hf_commit_sha: z.string().regex(/^[a-f0-9]{40}$/), sealed_at: z.iso.datetime(),
-  total_bytes: size, file_count: count, files_missing_sha256: count, verified_backup_count: count,
+  total_bytes: size, file_count: count, files_missing_sha256: count, bank_ready:z.boolean().default(false), verified_backup_count: count,
   license_type: z.string(), license_name: z.string().nullable(),
   active_seeders: count.optional(), bt_v2_infohash: hash.optional(), magnet: z.string().optional(),
 });
 const model = z.object({
-  id: z.uuid(), hf_repo_id: z.string(), publisher: z.string(), display_name: z.string(),
+  id: z.uuid(), hf_repo_id: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]*\/[a-zA-Z0-9][a-zA-Z0-9._-]*$/), publisher: z.string(), display_name: z.string(),
   risk: z.enum(["critical", "at_risk", "healthy"]), redistribution_allowed: z.boolean(),
   license_type: z.string(), snapshots: z.tuple([snapshot]),
 });
@@ -51,9 +51,9 @@ function retrieval(m: z.output<typeof model>) {
 export const catalog = response.transform(page => ({
   next_cursor: page.next_cursor,
   models: page.models.map(m => {
-    const { id, hf_commit_sha, file_count, files_missing_sha256, verified_backup_count,
+    const { id, hf_commit_sha, file_count, files_missing_sha256, bank_ready, verified_backup_count,
       license_name, total_bytes, active_seeders } = m.snapshots[0];
-    return { id, hf_commit_sha, file_count, files_missing_sha256, verified_backup_count,
+    return { id, hf_commit_sha, file_count, files_missing_sha256, bank_ready, verified_backup_count,
       license_name, total_bytes, seeders: retrieval(m) ? active_seeders : undefined,
       repo: m.hf_repo_id, title: m.display_name, publisher: m.publisher, risk: m.risk };
   }),

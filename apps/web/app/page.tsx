@@ -16,24 +16,6 @@ const clock = new Intl.DateTimeFormat("en-US", {
   hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: "America/Chicago", timeZoneName: "short",
 });
 
-function Overview({ data, loading, refresh, find }: { data?: Stats, loading: boolean, refresh: () => void, find: () => void }) {
-  const count = data?.models_preserved;
-  return <section className="heading" aria-label="Preservation statistics" aria-busy={loading}>
-    <div>
-      <h1 tabIndex={-1}>Help preserve open AI models</h1>
-      <p className="purpose">If a publisher takes a model offline, a volunteer’s copy may be all that’s left.
-        Weight-index checks which models people still have on their drives.</p>
-      {loading ? <p role="status">Loading statistics...</p> :
-        !data ? <p role="alert">Statistics unavailable. <button onClick={refresh}>Retry</button></p> :
-        <p><strong>{format(data.models_preserved)} of {format(data.models)}</strong> tracked {data.models === 1 ? "model" : "models"} {count === 1 ? "has" : "have"} a verified backup.</p>}
-    </div>
-    <div className="start">
-      <button className="action" onClick={find}>Find a model to back up<ArrowRight size={16}/></button>
-      <Sync data={data} loading={loading} refresh={refresh}/>
-    </div>
-  </section>;
-}
-
 function Sync({ data, loading, refresh }: { data?: Stats, loading: boolean, refresh: () => void }) {
   return <div className="sync">
       {data && <time dateTime={data.generated_at}>Last sync {clock.format(new Date(data.generated_at))}</time>}
@@ -56,9 +38,9 @@ function Row({ model: m, open }: { model: Model, open: () => void }) {
     <td><div className="identity">
       <Publisher repo={m.repo}/>
       <div className="min-w-0"><button onClick={open} aria-label={m.title + ", " + m.repo}>{m.title}</button>
-        <span>{m.publisher}</span></div>
+        <span>{m.publisher} &middot; <code title={m.hf_commit_sha}>{m.hf_commit_sha.slice(0,8)}</code></span></div>
     </div></td>
-    <td className="size-cell">{bytes(m.total_bytes)}</td>
+    <td className="size-cell" title={m.total_bytes+" bytes"}>{bytes(m.total_bytes)}</td>
     <td className="license">{licenseName(m.license_name)}</td>
     <td className="copies" title="Target of 3 verified backups">
       <div className="progress">
@@ -85,9 +67,9 @@ function totalGB(models: Model[]) {
   return (tenths / BigInt(10)).toLocaleString("en-US") + (fraction ? "." + fraction : "") + " GB";
 }
 
-function Registry({ version, counts, select, finding, browse }: {
-  finding: boolean, browse: () => void,
-  version: number, counts?: Stats["counts"], select: (model: Model) => void,
+function Registry({ version, data, refresh, pending, select, finding, setFinding }: {
+  finding: boolean, setFinding: (on:boolean) => void, data?:Stats, pending:boolean, refresh:()=>void,
+  version: number, select: (model: Model) => void,
 }) {
   const [input, setInput] = useState("");
   const [query, setQuery] = useState("");
@@ -96,9 +78,15 @@ function Registry({ version, counts, select, finding, browse }: {
   const [sort, setSort] = useState<Sort>();
   const [retry, setRetry] = useState(0);
   const search = useRef<HTMLInputElement>(null);
-  const [space, setSpace] = useState("");
-  const limit = /^[1-9][0-9]{0,6}$/.test(space) ? BigInt(space) * 1000000000n : 0n;
-  const badSpace = space !== "" && (!limit || limit > BigInt(Number.MAX_SAFE_INTEGER));
+  const counts=data?.counts;
+  const [space,setSpace]=useState("2");
+  const [unit,setUnit]=useState("TB");
+  const limit=/^\d{1,7}(?:\.\d{1,3})?$/.test(space)
+    ? BigInt(Math.round(Number(space)*1000)) * (unit==="TB"?1000000000n:1000000n) : 0n;
+  const badSpace=finding && (!limit || limit>9007199000000000n);
+  function find() {
+    clear(); setSort(undefined); setFinding(true);
+  }
   useEffect(() => {
     function shortcut(event: KeyboardEvent) {
       if (event.key !== "/" || event.ctrlKey || event.metaKey || event.altKey || event.isComposing ||
@@ -121,14 +109,15 @@ function Registry({ version, counts, select, finding, browse }: {
   if (risk !== "all") params.set("risk", risk);
   const result = useCatalog("/api/models?" + params, retry + version);
   const loading = !result || query !== input.trim();
-  const models = finding ? result?.data?.filter(m => m.files_missing_sha256 === 0 &&
-    m.verified_backup_count < 3 && BigInt(m.total_bytes) <= (limit || 9007199000000000n))
-    .sort((a,b) => a.verified_backup_count - b.verified_backup_count || Number(a.total_bytes) - Number(b.total_bytes))
+  const models = finding ? result?.data?.filter(m => m.bank_ready && m.files_missing_sha256 === 0 &&
+    m.verified_backup_count < 3 && BigInt(m.total_bytes) <= limit)
+
     : result?.data;
   const ordered = sort && models ? [...models].sort((a, b) => {
     const x = BigInt(a[sort.field]), y = BigInt(b[sort.field]);
     return (x < y ? -1 : x > y ? 1 : 0) * (sort.direction === "ascending" ? 1 : -1);
-  }) : models;
+  }) : models?.slice().sort((a,b) => a.verified_backup_count-b.verified_backup_count ||
+    Number(b.bank_ready)-Number(a.bank_ready) || Number(a.total_bytes)-Number(b.total_bytes));
   const lastPage = Math.max(0, Math.ceil((models?.length ?? 0) / pageSize) - 1);
   const current = Math.min(page, lastPage);
   function go(to: number) {
@@ -146,14 +135,32 @@ function Registry({ version, counts, select, finding, browse }: {
     }}>{label}{active && <span aria-hidden="true">{active === "ascending" ? "↑" : "↓"}</span>}</button>;
   }
   return <section className="registry" id="registry" tabIndex={-1} aria-label="Model registry">
-    {finding && <div className="finder">
-      <button className="help" onClick={browse}>← Back to all models</button>
-      <h1 tabIndex={-1}>Choose a model to back up</h1>
-      <p>These models have fewer than three verified backups and a checksum for every file. Pick one that fits on your drive, then choose <strong>Verify a copy</strong>.</p>
-      <p>You’ll need the exact files from the publisher and a computer with Rust. The command line tool sends proof that you have the files. They stay on your drive.</p>
-      <label className="budget">Free space <input value={space} placeholder="Any" inputMode="numeric" maxLength={7}
-        aria-invalid={badSpace} onChange={e => { setSpace(e.target.value); setPage(0); }}/> GB</label>
-    </div>}
+    <div className="heading">
+      <h1>Help keep open AI models available.</h1>
+      <p className="purpose">{pending ? <span role="status">Loading statistics...</span> :
+        !counts ? <span role="alert">Statistics unavailable. <button onClick={refresh}>Retry</button></span> :
+        <strong>{format(counts.critical)} {counts.critical===1?"model has":"models have"} no verified backups. </strong>}
+        Store a copy on your own hardware and prove you still have it. No file uploads or public torrent client required.</p>
+      <form className="finder" onSubmit={event=>{event.preventDefault();find();}}>
+        <div>I have <input aria-label="Free space" value={space} inputMode="decimal" maxLength={11}
+          aria-invalid={badSpace} onChange={e=>{setSpace(e.target.value); setPage(0);}}/>
+          <select aria-label="Storage unit" value={unit} onChange={e=>{setUnit(e.target.value); setPage(0);}}>
+            <option>TB</option><option>GB</option>
+          </select> available</div>
+        <button className="action">Find models to preserve <ArrowRight size={16}/></button>
+      </form>
+      <ol className="steps">
+        <li>Choose an endangered model that fits your drive.</li>
+        <li>Download the pinned revision from Hugging Face.</li>
+        <li>Verify your local copy with the Rust CLI.</li>
+      </ol>
+    </div>
+    <div className="board-title">
+      <h2 aria-live="polite">{finding ? badSpace || loading || !ordered || invalid ? "Matching models" :
+        format(ordered.length)+(ordered.length===1?" model fits":" models fit")+" "+space+" "+unit : "Model registry"}</h2>
+      {finding && <button className="secondary" onClick={()=>{clear();setFinding(false);}}>Show all models</button>}
+      <Sync data={data} loading={pending} refresh={refresh}/>
+    </div>
     <div className="tools">
       <div className="search"><Search size={16} aria-hidden="true"/><input ref={search} aria-label="Search models" aria-keyshortcuts="/" placeholder="Search models or publishers"
         maxLength={96} value={input} onChange={e => setInput(e.target.value)} />
@@ -167,14 +174,14 @@ function Registry({ version, counts, select, finding, browse }: {
           onClick={() => { setRisk(key); setPage(0); }}>{risks[key]}{counts && <span>{format(counts[key])}</span>}</button>)}
       </div>}
     </div>
-    {badSpace ? <p role="alert" className="empty">Enter a whole number from 1 to 9,007,199 GB.</p> :
+    {badSpace ? <p role="alert" className="empty">Enter a positive amount up to 9,007,199 GB.</p> :
       invalid ? <p role="alert" className="empty">Use a publisher or model ID without spaces.</p> :
       loading ? <div className="empty" role="status">Loading models...</div> :
       !ordered ? <div className="empty" role="alert">Could not load the registry.
         <button className="secondary" onClick={() => setRetry(n => n+1)}>Try again</button></div> :
       !ordered.length ? <div className="empty" role="status">
-        {finding && !query && !space ? <>No models are ready for another backup right now.<button className="secondary" onClick={browse}>Browse all models</button></> :
-        query || risk !== "all" || space ? <>No matching models<button className="secondary" onClick={() => { clear(); setSpace(""); }}>Clear filters</button></>
+        {finding && !query ? <>No ready models fit this budget. Try more space or check the full registry.</> :
+        query || risk !== "all" ? <>No matching models<button className="secondary" onClick={clear}>Clear filters</button></>
           : <>No models yet<p>Sealed revisions will appear here after import.</p></>}</div> :
       <div className="ledger">
         <table aria-label="Current model revisions">
@@ -203,11 +210,6 @@ function Registry({ version, counts, select, finding, browse }: {
 
 export default function Home() {
   const [finding, setFinding] = useState(false);
-  function changeView(next: boolean) {
-    show(undefined);
-    setFinding(next);
-    requestAnimationFrame(() => document.querySelector("h1")?.focus());
-  }
   const [panel, show] = useState<"guide" | "join" | "activity" | Model>();
   const [version, refresh] = useState(0);
   const result = useRead("/api/stats", stats, version);
@@ -226,15 +228,18 @@ export default function Home() {
       <button className="primary" onClick={() => show("join")}>Contribute storage<ArrowRight size={16} aria-hidden="true"/></button>
     </div></header>
     <main className="wrap">
-      {!finding && <Overview data={result?.data} loading={!result} refresh={() => refresh(v => v+1)} find={() => changeView(true)}/>}
-      <Registry key={String(finding)} finding={finding} browse={() => changeView(false)} version={version} counts={result?.data?.counts} select={show}/>
+      <Registry finding={finding} setFinding={setFinding} version={version} data={result?.data}
+        pending={!result} refresh={()=>refresh(v=>v+1)} select={show}/>
       <footer>
         <Network data={result?.data}/>
-        Verified backups require a sample from each nonempty file in the last <span>30</span> days. Copies may share storage.
-        {" "}<button onClick={() => show("guide")}>About verification</button></footer>
+        <h2>Recovery, privacy and verification</h2>
+        <p><strong>After a takedown</strong> weight-index shows which pinned revisions community members recently verified on their drives. This ledger coordinates backups. It hosts no files. Recovery depends on a holder choosing to share where the license and law allow.</p>
+        <p><strong>Privacy</strong> Verification never joins a public BitTorrent swarm or exposes your IP to peers. Seeding is optional and can reveal your IP. Your public profile is off by default.</p>
+        <p><strong>Proof of backup</strong> The Rust CLI checks local files against their hashes. Each key must pass a random byte-range challenge for every nonempty file within 30 days. These samples cannot guarantee separate drives, permanent availability or recovery.</p>
+        <button onClick={() => show("guide")}>About verification</button></footer>
     </main>
     {panel && <Modal close={() => show(undefined)}>
-      {panel === "activity" ? <Activity/> : typeof panel === "string" ? <Guide join={panel === "join"}/> : <Details pin={panel} find={() => changeView(true)}/>}
+      {panel === "activity" ? <Activity/> : typeof panel === "string" ? <Guide join={panel === "join"}/> : <Details pin={panel}/>}
     </Modal>}
   </>;
 }

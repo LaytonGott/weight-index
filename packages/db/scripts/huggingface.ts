@@ -90,7 +90,8 @@ export async function fetchRevision(entry: typeof seeds[number]) {
   const repo = repoId.parse(entry.repo);
   const response = await fetch(
     `https://huggingface.co/api/models/${repo}/revision/main?blobs=true`,
-    { redirect: "error", signal: AbortSignal.timeout(30_000) },
+    { redirect: "error", signal: AbortSignal.timeout(30_000),
+      headers:process.env.HF_TOKEN ? {Authorization:"Bearer "+process.env.HF_TOKEN} : {} },
   );
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
   return parseRevision(entry, await response.json());

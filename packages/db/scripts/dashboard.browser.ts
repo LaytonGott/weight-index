@@ -119,7 +119,7 @@ test("browser projection strips links and fails closed on hostile API fields", (
       {magnet:snapshot.magnet.replace(swarm,swarm.toUpperCase())},{magnet:snapshot.magnet+"&tr=forbidden"},{magnet:"javascript:alert(1)"},{active_seeders:undefined}]
       .map(fields => ({...entry,snapshots:[{...snapshot,...fields}]})),
   ]) assert.equal(project(altered).seeders,undefined);
-  for (const altered of [{...entry,redistribution_allowed:"true"},{...entry,snapshots:[snapshot,snapshot]},
+  for (const altered of [{...entry,hf_repo_id:"Org/x;bad"},{...entry,redistribution_allowed:"true"},{...entry,snapshots:[snapshot,snapshot]},
     ...[{sealed_at:null},{id:"$(command)"},{total_bytes:"-2"}]
       .map(fields => ({...entry,snapshots:[{...snapshot,...fields}]})),
   ]) assert.throws(() => project(altered));
@@ -164,8 +164,8 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
           await text("Loading models...");
         } finally { await lock.query("ROLLBACK"); lock.release(); }
         await page.getByText("No models yet").waitFor();
-        await button("Find a model to back up").click();
-        await button("Browse all models").click();
+        await button("Find models to preserve").click();
+        await button("Show all models").click();
         await page.getByText("No models yet").waitFor();
         t.diagnostic("Loaded empty registry");
         await pg.pool.query("REVOKE SELECT ON models FROM weight_index_app");
@@ -178,7 +178,7 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
         await button("Shared, Example/Shared").waitFor();
         await button("Retry").click();
         await text("4 verified backups");
-        await text("2 of 4 tracked models have a verified backup.");
+        await text("2 models have no verified backups.");
         assert.deepEqual(await page.locator(".network li").allTextContents(),
           ["4 verified backups","16.4 KB verified storage","1 active seeder"]);
         assert.deepEqual((await page.locator("tbody .status").allTextContents()).sort(),
@@ -253,33 +253,29 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
         const checksum = sha(Buffer.alloc(4096,7));
         const file = dialog.locator(".manifest summary").first();
         await file.waitFor();
-        assert.equal(await dialog.locator("code:visible").count(),0);
+        assert.equal(await dialog.locator("code:visible").count(),3);
         await capture("details");
         await focused("Close");
         await page.keyboard.press("Tab");
-        await focused("Verify a copy");
+        await focused("Copy download command");
         await page.keyboard.press("Enter");
-        await button("Copy command").waitFor();
+        const download = await page.evaluate(() => navigator.clipboard.readText());
         assert.ok(await dialog.evaluate(el => el.contains(document.activeElement)));
         await capture("verify");
-        await button("First time? Set up a node").click();
-        await dialog.getByLabel(/Available space/).fill("0");
-        assert.equal(await button("Copy registration command").count(),0);
-        await dialog.getByLabel(/Available space/).fill("1e5");
-        assert.equal(await button("Copy registration command").count(),0);
+        for (const bad of ["0","1e5"]) {
+          await dialog.getByLabel(/Available space/).fill(bad);
+          assert.equal(await button("Copy verification commands").count(),0);
+        }
         await dialog.getByLabel(/Available space/).fill("75");
-        await button("Copy registration command").click();
-        assert.equal(await page.evaluate(() => navigator.clipboard.readText()),
-          "cargo run --locked -- register --registry "+origin+" --bytes 75000000000");
-        await button("Continue to verification").click();
-        await button("Copy command").click();
+        await button("Copy verification commands").click();
         const command = await page.evaluate(() => navigator.clipboard.readText());
-        await button("Back to model").click();
         await dialog.getByText("Revision details").click();
         await button("Copy snapshot ID").click();
         const id = await page.evaluate(() => navigator.clipboard.readText());
         assert.match(id,/^[a-f0-9-]{36}$/);
-        assert.equal(command, "cargo run --locked -- verify --registry "+origin+" --snapshot "+id+" --root ./model");
+        assert.equal(download,"hf download Example/Shared --revision "+"b".repeat(40)+" --local-dir ../model-"+id);
+        assert.equal(command.replaceAll("\r\n","\n"),["cargo run --locked -- init","cargo run --locked -- register --registry "+origin+" --bytes 75000000000",
+          "cargo run --locked -- verify --registry "+origin+" --snapshot "+id+" --root ../model-"+id].join("\n"));
         await file.focus();
         await page.keyboard.press("Enter");
         await text(checksum);
@@ -313,7 +309,7 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
         await button("Unpublished, Lab/Unpublished").click();
         assert.equal(await button("Copy magnet").count(),0);
         await text("Waiting for 6 trusted checksums.");
-        assert.equal(await button("Verify a copy").count(),0);
+        assert.equal(await button("Copy verification commands").count(),0);
         await button("Next files").waitFor();
         await pg.pool.query("REVOKE SELECT ON model_files FROM weight_index_app");
         await button("Next files").focus();
@@ -325,26 +321,29 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
         await text("Page 2");
         assert.ok(await dialog.locator("#files").evaluate(el => el===document.activeElement));
         assert.equal(await dialog.locator("li").count(),2);
-        await button("Find another model to back up").click();
+        await button("Close").click();
+        await button("Find models to preserve").click();
         await button("Shared, Example/Shared").waitFor();
         assert.equal(await button("Unpublished, Lab/Unpublished").count(),0);
         assert.equal(await button("Restricted, Example/Restricted").count(),0);
         const space = page.getByLabel(/Free space/);
         await space.fill("1e5");
-        await text("Enter a whole number from 1 to 9,007,199 GB.");
+        await text("Enter a positive amount up to 9,007,199 GB.");
         assert.equal(await page.locator("tbody tr").count(),0);
         await space.fill("1");
+        await page.getByLabel("Storage unit").selectOption("GB");
+        await text("1 model fits 1 GB");
         await page.setViewportSize({width:320,height:800});
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
         await capture("finder-320");
         await button("Shared, Example/Shared").click();
-        await button("Verify a copy").click();
+        await dialog.getByText("Revision details").click();
         await button("Copy repository").click();
         assert.equal(await page.evaluate(() => navigator.clipboard.readText()),"Example/Shared");
         await page.evaluate(() => navigator.clipboard.writeText("untouched"));
         await page.setViewportSize({width:1280,height:720});
         await button("Close").click();
-        await button("← Back to all models").click();
+        await button("Show all models").click();
         await search.fill("bad input");
         await text("Use a publisher or model ID without spaces.");
         await search.fill("notfound");
@@ -381,10 +380,10 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
           await text("Retrieval unavailable for this revision.");
           await capture("details-"+width);
           assert.equal(await dialog.locator(".segments").evaluate(el => el.getBoundingClientRect().width),28);
-          await button("Verify a copy").click();
-          await button("Copy command").waitFor();
+          await button("Copy download command").waitFor();
+          await button("Copy verification commands").waitFor();
           assert.ok(await dialog.locator(".panel-body").evaluate(el => el.scrollWidth <= el.clientWidth));
-          await button("Back to model").click();
+          await button("Copy commit").waitFor();
           await file.click();
           await text(checksum);
           assert.ok(await dialog.locator(".panel-body").evaluate(el => el.scrollWidth <= el.clientWidth));

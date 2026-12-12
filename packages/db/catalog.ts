@@ -36,7 +36,7 @@ const catalog = sql`
     v.verified_backup_count::int AS copies,
     CASE WHEN v.verified_backup_count=0 THEN 'critical'
          WHEN v.verified_backup_count<3 THEN 'at_risk' ELSE 'healthy' END AS risk,
-    f.files,f.bytes,f.missing
+    f.files,f.bytes,f.missing,v.bank_ready
   ${current}
   LEFT JOIN live_seeders live ON live.snapshot_id=s.id
   JOIN verified_backup_counts v ON v.snapshot_id=s.id
@@ -56,7 +56,7 @@ const modelRow = z.object({
   snapshot_license:license, snapshot_name:z.string().nullable(), snapshot_country:z.string().nullable(),
   allowed:z.boolean(), bt_v2_infohash:z.string().nullable(), active_seeders:z.int().nonnegative(),
   copies:z.int().nonnegative(), risk:z.enum(["critical","at_risk","healthy"]),
-  files:z.int(), bytes:z.string().regex(/^[0-9]+$/), missing:z.int(),
+  files:z.int(), bytes:z.string().regex(/^[0-9]+$/), missing:z.int(), bank_ready:z.boolean(),
 });
 
 async function listModels(db: NodePgDatabase, p: z.output<typeof filters>) {
@@ -85,7 +85,7 @@ async function listModels(db: NodePgDatabase, p: z.output<typeof filters>) {
       risk:r.risk, snapshots:[{
         id:r.snapshot_id, hf_commit_sha:r.hf_commit_sha, sealed_at:r.sealed_at,
         license_type:r.snapshot_license, license_name:r.snapshot_name, origin_country:r.snapshot_country,
-        file_count:r.files, total_bytes:r.bytes, files_missing_sha256:r.missing,
+        file_count:r.files, total_bytes:r.bytes, files_missing_sha256:r.missing, bank_ready:r.bank_ready,
         verified_backup_count:r.copies, ...retrieval,
       }],
     };

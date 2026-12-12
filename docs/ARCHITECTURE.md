@@ -75,7 +75,7 @@ Defined in `packages/db/schema.ts`.
 
 - A snapshot is created from the Hugging Face API for one exact commit (`/api/models/{repo}/tree/{commit}` or equivalent). Branch names like `main` are resolved to a commit first and never stored as the pin.
 - **LFS files**: the Hugging Face LFS pointer carries the file's SHA-256 (`lfs.sha256` in the revision API, `lfs.oid` in the tree API) and size. We store it as `sha256` with `sha256_source = 'hf_lfs'`.
-- **Non-LFS files** (config.json, tokenizer files, README): Hugging Face exposes only the git blob SHA-1. We store that in `git_blob_sha1` and leave `sha256 = NULL`. A trusted verifier may later download the file from the pinned commit, hash it and set `sha256_source = 'verifier'` **before the snapshot is sealed**. We never invent, guess or accept a node's claimed SHA-256.
+- **Non-LFS files** (config.json, tokenizer files, README): Hugging Face exposes only the git blob SHA-1. We store that in `git_blob_sha1` and leave `sha256 = NULL`. The private importer verifies the pinned Git blob and appends its SHA-256 to file_checksums. Sealed rows never change. We never invent, guess or accept a node's claimed SHA-256.
 - A Git blob SHA-1 check is a consistency check against the pinned commit. It has no collision detection. The operator must independently trust the provenance of the originals before computing supplemental SHA-256 values.
 - After sealing, a verifier that validates the pinned Git blob may append a SHA-256 in `file_checksums`. Read `coalesce(model_files.sha256, file_checksums.sha256)` with a left join. Only the verifier role may insert supplemental hashes.
 - The model row holds the latest observed metadata. Use snapshot fields for historical license information. Repository IDs cannot change.
@@ -142,6 +142,13 @@ Migration 0009 creates separate NOLOGIN roles on a dedicated cluster. Only the v
 3. Once the complete tree matches, add missing non-LFS SHA-256 records and all challenges in a single transaction. A conflict or failed insert rolls back all new records. A repeat run adds fresh tuples. No unsealed or partial snapshot is eligible.
 4. The API can issue an unused bank entry only once. Do not expose the expected digest. The legacy `origin_range` schema value does not enable online fetching.
 
+### Remote operator
+The private importer reads non-LFS files (up to 64 MiB) at the sealed commit and checks their size and Git blob SHA-1 before computing supplemental SHA-256. Use pnpm ingest:hf --pinned to preserve current pins. pnpm bank:remote [owner/model] [depth] reads the same Git blobs and random 4 KiB LFS ranges, four per nonempty file by default. It publishes a complete batch atomically. Run with trusted operator access only. Neither command runs in the web app.
+
+This mode trusts HF and its HTTPS CDN for the returned ranges. The pinned commit and linked LFS hash bind the resolver response. They cannot authenticate an individual range against a whole-file SHA-256. Require 206 with exact coordinates, size and body length. Never forward HF_TOKEN on redirects. Use the local verifier for independent full-file validation.
+
+Migration 0024 extends verified_backup_counts with bank_ready, exposed on each catalog snapshot. It requires checksums and an unused reference per nonempty file after reserving a renewal for recent holders. It conveys no private tuples, does not reserve capacity and can change before issuance. Existing CLI clients ignore this additive field and check each challenge directly.
+
 Never trusted as a reference: another node's answer, a majority of nodes, the challenged node's own claim, or a digest derived from metadata.
 
 ### Fail closed
@@ -149,7 +156,7 @@ Never trusted as a reference: another node's answer, a majority of nodes, the ch
 - An empty bank means **no challenge is issued**. `/api/challenges/request` returns `409 no_trusted_reference`.
 - Any challenge row without `expected_digest` can only have status `unverifiable` (enforced by a DB check). It is never `banked`, `issued`, `passed` or `failed`.
 - Unverifiable, expired, malformed and unsigned results never count as passes.
-- Default depth is 500 per nonempty file per run. Replenish a low bank from trusted local originals. Without those originals verification ends when the bank runs out.
+- Default depth is 500 per nonempty file per run. Replenish a low bank from trusted local originals. Remote replenishment also requires continued origin access.
 
 ## Backup counts
 
@@ -309,7 +316,7 @@ Filter with `snapshot_id` for one current UUID, `q` for a case-insensitive liter
     "snapshots": [{
       "id": "uuid", "hf_commit_sha": "<40 hex>", "sealed_at": "2026-12-01T00:00:00.000Z",
       "license_type": "mit", "license_name": "mit", "origin_country": "US",
-      "file_count": 12, "total_bytes": "15000000000", "files_missing_sha256": 3,
+      "file_count": 12, "total_bytes": "15000000000", "files_missing_sha256": 3, "bank_ready": false,
       "verified_backup_count": 2
     }]
   }],

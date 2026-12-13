@@ -27,7 +27,7 @@ export function Modal({ close, children }: { close: () => void, children: ReactN
   </dialog>;
 }
 
-function CopyValue({ text, label = "command" }: { text: string, label?: string }) {
+export function CopyValue({ text, label = "command" }: { text: string, label?: string }) {
   const [result, setResult] = useState("");
   return <div className="copy-value">
     <code>{text}</code>
@@ -231,7 +231,7 @@ export function Details({ pin }: { pin: Model }) {
   const [space,setSpace]=useState(String(minimum));
   const budget=/^[1-9]\d{0,6}$/.test(space)?BigInt(space):0n;
   const folder="./model-"+pin.id;
-  const pull="weight-index pull --registry "+origin+" --snapshot "+pin.id+" --out "+folder;
+  const pull="weight-index pull "+pin.repo+" --registry "+origin+" --out "+folder;
   const verify="weight-index verify --registry "+origin+" --snapshot "+pin.id+" --root "+folder;
   const register="weight-index register --registry "+origin+" --bytes "+budget*1000000000n;
   return <>

@@ -28,7 +28,7 @@ const current = sql`
   FROM models m JOIN model_snapshots s ON s.model_id=m.id
     AND s.hf_commit_sha=m.current_hf_commit_sha AND s.sealed_at IS NOT NULL`;
 const catalog = sql`
-  SELECT m.id,m.format,m.variant_type,m.downloads,m.vram_gb_estimate,m.hf_repo_id,m.display_name,m.publisher,m.origin_country,
+  SELECT m.id,m.kv_bytes,m.max_context,m.format,m.variant_type,m.downloads,m.vram_gb_estimate,m.hf_repo_id,m.display_name,m.publisher,m.origin_country,
     m.license_type,m.license_name,s.id AS snapshot_id,s.hf_commit_sha,s.sealed_at,
     s.license_type AS snapshot_license,coalesce(s.license_name,case when not m.redistribution_allowed then m.license_name end) AS snapshot_name,s.origin_country AS snapshot_country,
     (m.redistribution_allowed AND s.license_type=m.license_type AND s.license_name IS NOT DISTINCT FROM m.license_name) AS allowed,
@@ -51,7 +51,7 @@ const catalog = sql`
 const license = z.enum(licenseType.enumValues);
 const timestamp = z.string().pipe(z.coerce.date());
 const modelRow = z.object({
-  format:z.string(),variant_type:z.string(),downloads:z.coerce.number().int().nonnegative(),vram_gb_estimate:z.int().nullable(),
+  kv_bytes:z.int().nullable(),max_context:z.int().nullable(),format:z.string(),variant_type:z.string(),downloads:z.coerce.number().int().nonnegative(),vram_gb_estimate:z.int().nullable(),
   id:z.uuid(), hf_repo_id:z.string(), display_name:z.string(), publisher:z.string(),
   origin_country:z.string().nullable(), license_type:license, license_name:z.string().nullable(),
   snapshot_id:z.uuid(), hf_commit_sha:z.string(), sealed_at:timestamp,
@@ -83,7 +83,7 @@ async function listModels(db: NodePgDatabase, p: z.output<typeof filters>,id?:st
       licenseName:r.snapshot_name, licenseType:r.snapshot_license,
     }, r.active_seeders,r.mirrors);
     return {
-      format:r.format,variant_type:r.variant_type,downloads:r.downloads,vram_gb_estimate:r.vram_gb_estimate,
+      kv_bytes:r.kv_bytes,max_context:r.max_context,format:r.format,variant_type:r.variant_type,downloads:r.downloads,vram_gb_estimate:r.vram_gb_estimate,
       id:r.id, hf_repo_id:r.hf_repo_id, display_name:r.display_name, publisher:r.publisher,
       origin_country:r.origin_country, license_type:r.license_type, redistribution_allowed:r.allowed,
       risk:r.risk, snapshots:[{

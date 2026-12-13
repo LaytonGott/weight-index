@@ -3,6 +3,8 @@ import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto"
 import { test } from "node:test";
 import vector from "../../../fixtures/signed-write.json";
 import targets from "../../../fixtures/write-targets.json";
+import { submit } from "../api";
+import { memoryConfig } from "./huggingface";
 import { admitWrite } from "../auth";
 import { checkSignature } from "../signature";
 import { testPostgres } from "./test-postgres";
@@ -11,7 +13,7 @@ const { audience, path } = vector;
 const method = "POST";
 const body = Buffer.from(vector.body);
 
-function signer(audience = vector.audience, path = vector.path) {
+function signer(audience = vector.audience, path = vector.path, body:Buffer = Buffer.from(vector.body)) {
   const { publicKey, privateKey } = generateKeyPairSync("ed25519");
   const key = publicKey.export({ type: "spki", format: "der" }).subarray(-32).toString("hex");
   return (timestamp = Math.floor(Date.now() / 1000), nonce = randomBytes(32).toString("hex")) => {
@@ -138,4 +140,30 @@ test("Postgres serializes replay and per-key quota across connections", { timeou
     await holder.query("ROLLBACK");
     holder.release();
   }
+});
+
+test("public queue authenticates before lookup and indexes only origin metadata",async t=>{
+  const {app,pool}=await testPostgres(t);
+  const path="/api/submit",repo="Example/New";
+  const make=signer(audience,path,Buffer.from(JSON.stringify(repo)));
+  const post=(s:ReturnType<typeof make>)=>submit(app,audience,new Request(audience+path,{method:"POST",
+    headers:{"Content-Type":"application/json",Authorization:s.authorization},body:s.body.toString()}));
+  const upstream=t.mock.method(globalThis,"fetch",async()=>Response.json({
+    id:repo,sha:"b".repeat(40),gated:false,cardData:{license:"mit"},
+    siblings:[{rfilename:"weights.gguf",size:42,blobId:"e".repeat(40),lfs:{size:42,sha256:"d".repeat(64)}}]}));
+  const first=make();
+  assert.equal((await post({...first,authorization:"bad"})).status,401);
+  assert.equal((await post(first)).status,200);
+  assert.equal((await post(first)).status,409);
+  assert.equal((await post(make())).status,200);
+  assert.equal((await post(make())).status,429);
+  assert.equal((await post(signer(audience,path,Buffer.from(JSON.stringify("a/../b")))())).status,400);
+  assert.equal(upstream.mock.callCount(),1);
+  assert.deepEqual((await pool.query("select redistribution_allowed,format from models")).rows,[{redistribution_allowed:false,format:"gguf"}]);
+  assert.equal((await pool.query("select count(*) n from nodes")).rows[0].n,"0");
+  assert.equal((await pool.query("select sha256 from model_files")).rows[0].sha256,"d".repeat(64));
+});
+test("cache sizing includes keys and values and groups attention heads",()=>{
+  assert.equal(memoryConfig({num_hidden_layers:32,num_attention_heads:32,num_key_value_heads:8,hidden_size:4096}).kvBytes,131072);
+  assert.deepEqual(memoryConfig({num_attention_heads:0}),{});
 });

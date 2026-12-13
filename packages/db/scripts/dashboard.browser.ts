@@ -266,7 +266,7 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
         await page.keyboard.press("Tab");
         await focused("Copy pull command");
         await page.keyboard.press("Enter");
-        assert.match(await page.evaluate(()=>navigator.clipboard.readText()),/^weight-index pull --registry .* --snapshot [a-f0-9-]+ --out /);
+        assert.match(await page.evaluate(()=>navigator.clipboard.readText()),/^weight-index pull Example\/Shared --registry .* --out /);
         await button("Copy download command").focus();
         await page.keyboard.press("Enter");
         const download = await page.evaluate(() => navigator.clipboard.readText());
@@ -449,6 +449,8 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
         assert.equal(first.length,10);
         await rows.last().focus();
         await page.keyboard.press("Tab");
+        assert.ok(await page.locator("tbody tr").last().locator(".family-link").evaluate(el=>el===document.activeElement));
+        await page.keyboard.press("Tab");
         const downloadButton=page.locator("tbody tr").last().locator(".download");
         if(await downloadButton.count()){
           assert.ok(await downloadButton.evaluate(el=>el===document.activeElement));
@@ -543,7 +545,19 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
           assert.ok(await dialog.locator(".panel-body").evaluate(el => el.scrollWidth <= el.clientWidth));
           await button("Close").click();
         }
+        await page.goto(origin+"/models/Qwen/Qwen2.5-72B");
+        await page.getByText("GPU memory by context").waitFor();
+        await page.getByText("Q4_K_M",{exact:false}).first().waitFor();
+        assert.equal(await page.locator(".memory tbody tr").count(),4);
+        assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
         assert.deepEqual(problems,[]);
+        const form=await browser.newPage();
+        form.setDefaultTimeout(10000);
+        await form.goto(origin+"/submit");
+        await form.getByLabel("Hugging Face URL").fill("https://huggingface.co/Qwen/Qwen2.5-72B");
+        await form.getByRole("button",{name:"Submit model"}).click();
+        await form.getByText("This repository is in the registry.",{exact:false}).waitFor();
+        await form.close();
       } finally { await browser.close(); }
     } finally {
       if (server.connected) server.disconnect();

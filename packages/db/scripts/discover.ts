@@ -14,7 +14,17 @@ const item=z.object({id:z.string(),downloads:z.number(),likes:z.number(),pipelin
 const sources: Record<string,string>={...labs,MiniMaxAI:"CN","Amazon-FMR":"US"};
 const quantizers=["unsloth","bartowski","ggml-org","Qwen","MaziyarPanahi"];
 const builders=["huihui-ai","0bserverx","mlabonne","failspy","richardyoung"];
-export async function discover(existing:Set<string>,target=332){
+export const featured=[
+  "openai/gpt-oss-120b","openai/gpt-oss-20b","Qwen/Qwen3-Coder-Next",
+  "mistralai/Devstral-Small-2505","mistralai/Mistral-Large-4-1T-A52B",
+  "NousResearch/Hermes-4.3-36B","allenai/Olmo-3-32B-Think-SFT","hexgrad/Kokoro-82M",
+  "openai/whisper-large-v3","openai/whisper-large-v3-turbo","Wan-AI/Wan2.2-TI2V-5B",
+  "unsloth/Qwen3-32B-GGUF","Qwen/Qwen3-32B"
+];
+export async function discover(existing:Set<string>,target=345){
+  const priority=await Promise.all(featured.filter(repo=>!existing.has(repo)).map(repo=>
+    fetchRevision({repo,originCountry:sources[repo.split("/")[0]!]??(repo.startsWith("openai/")?"US":"")})));
+  if(existing.size+priority.length>=target)return priority;
   const queries=[
     ...Object.keys(sources).map(org=>({org,kind:"official"})),
     ...quantizers.map(org=>({org,kind:"gguf"})),
@@ -39,7 +49,8 @@ export async function discover(existing:Set<string>,target=332){
   const gguf=interleave("gguf"),build=interleave("build");
   const queue=[...official.filter(m=>m.repo==="Amazon-FMR/Ergo"||m.repo==="Amazon-FMR/Ergo-bf16"),...official.slice(0,48),...build.slice(0,48),...gguf.slice(0,100),...official.slice(48),...gguf.slice(100)];
   const seen=new Set(existing);
-  const selected=[];
+  const selected=[...priority];
+  for(const rev of priority)seen.add(rev.model.hfRepoId);
   while(queue.length && seen.size<target){
     const batch=queue.splice(0,8);
     const results=await Promise.allSettled(batch.map(async e=>{

@@ -120,6 +120,8 @@ export const models = pgTable(
     /** Hugging Face repo id, e.g. "org/name". */
     format: text("format",{enum:["safetensors","gguf","exl2","fp8"]}).notNull().default("safetensors"),
     variantType: text("variant_type",{enum:["base","instruct","quant","uncensored"]}).notNull().default("base"),
+    kvBytes: integer("kv_bytes"),
+    maxContext: integer("max_context"),
     vramGbEstimate: integer("vram_gb_estimate"),
     downloads: bigint("downloads",{mode:"number"}).notNull().default(0),
     hfRepoId: text("hf_repo_id").notNull(),
@@ -535,3 +537,10 @@ export const snapshotMirrors = pgTable("snapshot_mirrors", {
   check("mirror_state",sql`(${t.status}='active' AND ${t.verifiedAt} IS NOT NULL) OR (${t.status}='pending' AND ${t.verifiedAt} IS NULL)`),
   check("mirror_public",sql`length(${t.mirrorUrl})<=512 AND ${t.mirrorUrl} ~ '^https:[/]{2}([a-z0-9-]+[.])+[a-z]{2,63}(/[A-Za-z0-9_-][A-Za-z0-9._~-]*)*/$' AND (${t.providerLabel} IS NULL OR ${t.providerLabel} ~ '^[A-Za-z0-9 _.-]{1,48}$')`),
 ]);
+
+export const submissions=pgTable("submissions",{
+  repo:text("repo").primaryKey(),
+  state:text("state").notNull().default("pending"),
+  token:uuid("token").notNull().defaultRandom(),
+  requestedAt:timestamp("requested_at",{withTimezone:true}).notNull().defaultNow(),
+},t=>[check("submission_state",sql`${t.state} IN ('pending','indexed','failed')`)]);

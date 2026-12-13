@@ -27,6 +27,7 @@ export async function admitWrite(db: NodePgDatabase, audience: string, request: 
   const identity = checkSignature(audience, { ...request, body });
   if (!identity) return denied;
   const { key, timestamp, nonce } = identity;
+  const submission=request.path==="/api/submit";
   const registration = request.path === "/api/nodes/register";
   let capacityBytes = 0;
   if (registration) {
@@ -38,7 +39,7 @@ export async function admitWrite(db: NodePgDatabase, audience: string, request: 
       return { ok: false, error: "invalid_json" };
     }
     if (!capacityBytes) return { ok: false, error: "invalid_capacity" };
-  } else {
+  } else if(!submission) {
     const active = await db.execute(sql`SELECT 1 FROM nodes WHERE ed25519_public_key = ${key}
       AND status = 'active'`);
     if (!active.rows.length) return denied;
@@ -52,10 +53,15 @@ export async function admitWrite(db: NodePgDatabase, audience: string, request: 
     const { rows: [state] } = await tx.execute<{ fresh: boolean; limited: boolean }>(sql`
       SELECT abs(extract(epoch FROM clock_timestamp()) - ${timestamp}::bigint) <= 300 AS fresh,
         (SELECT count(*) FROM write_receipts WHERE public_key = ${key}
-          AND accepted_at > statement_timestamp() - interval '1 minute') >= 120 AS limited
+          AND accepted_at > statement_timestamp() - interval '1 minute') >= ${submission ? 2 : 120} AS limited
     `);
     if (!state?.fresh) return denied;
     if (state.limited) return { ok: false, error: "rate_limited" };
+    if(submission){
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(9201,6)`);
+      const recent=await tx.execute(sql`SELECT 1 FROM write_receipts WHERE accepted_at>now()-interval '1 minute' LIMIT 1 OFFSET 299`);
+      if(recent.rows.length)return {ok:false,error:"rate_limited"};
+    }
     if (registration) {
       const existing = await tx.execute(sql`SELECT EXISTS (
         SELECT 1 FROM write_receipts WHERE public_key = ${key} AND nonce = ${nonce}

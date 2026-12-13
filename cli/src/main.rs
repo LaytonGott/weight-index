@@ -1,5 +1,6 @@
 mod assignments;
 mod client;
+mod discovery;
 mod identity;
 mod local;
 mod profile;
@@ -27,6 +28,15 @@ enum Command {
     Init,
     /// Retrieve directly from verified public HTTPS mirrors. No signing key needed.
     Pull(pull::Options),
+    /// Search the live catalog by repository and estimated GPU memory.
+    Search(pull::Search),
+    /// Hash local model files in place against the public catalog. No uploads.
+    Scan(discovery::Scan),
+    /// Check GitHub Releases and install a checksum-verified binary.
+    Update {
+        #[arg(long)]
+        check: bool,
+    },
     /// Submit a public HTTPS directory for independent verification.
     AdvertiseMirror {
         #[arg(long)]
@@ -101,13 +111,21 @@ fn run(cli: Cli) -> Result<(), &'static str> {
     if let Command::Pull(options) = cli.command {
         return pull::run(options);
     }
+    match cli.command {
+        Command::Search(options) => return pull::search(options),
+        Command::Scan(options) => return discovery::scan(options),
+        Command::Update { check } => return discovery::update(check),
+        _ => {}
+    }
     let key_path = cli
         .key
         .or_else(|| std::env::home_dir().map(|home| home.join(".weight-index.key")))
         .ok_or("No home directory. Specify --key.")?;
     let load = || identity::load(&key_path).map_err(|_| "Cannot load private key.");
     let (path, budget, expected) = match cli.command {
-        Command::Pull(_) => unreachable!(),
+        Command::Pull(_) | Command::Search(_) | Command::Scan(_) | Command::Update { .. } => {
+            unreachable!()
+        }
         Command::AdvertiseMirror {
             registry,
             snapshot,

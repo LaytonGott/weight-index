@@ -190,6 +190,20 @@
       "when": 1797118036728,
       "tag": "0026_hub",
       "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1797123689450,
+      "tag": "0027_discovery",
+      "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "7",
+      "when": 1797123728146,
+      "tag": "0028_public_index",
+      "breakpoints": true
     }
   ]
 }

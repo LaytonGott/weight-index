@@ -8,7 +8,7 @@ case "$(uname -s)-$(uname -m)" in
   Darwin-x86_64) platform=macos-x86_64 ;;
   *) echo "Unsupported system" >&2; exit 1 ;;
 esac
-base=https://github.com/LaytonGott/weight-index/releases/download/v0.1.1
+base=https://github.com/LaytonGott/weight-index/releases/download/v0.2.0
 asset=weight-index-$platform
 bin="$HOME/.local/bin"
 mkdir -p "$bin"

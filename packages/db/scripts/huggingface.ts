@@ -98,19 +98,33 @@ export function parseRevision(entry: typeof seeds[number], payload: unknown) {
   };
 }
 
-export async function fetchRevision(entry: typeof seeds[number], pin?:string) {
+export function memoryConfig(input:unknown){
+  const number=z.int().positive().max(1_000_000);
+  const schema=z.object({num_hidden_layers:number,num_attention_heads:number,num_key_value_heads:number.optional(),
+    hidden_size:number,head_dim:number.optional(),max_position_embeddings:z.int().positive().max(100_000_000).optional(),
+    layer_types:z.array(z.string()).optional(),kv_lora_rank:number.optional()});
+  const parsed=schema.safeParse(z.object({text_config:z.unknown()}).safeParse(input).data?.text_config??input);
+  if(!parsed.success)return {};
+  const c=parsed.data;
+  const layers=c.layer_types?.filter(x=>x==="full_attention").length??c.num_hidden_layers;
+  const stride=4*layers*(c.num_key_value_heads??c.num_attention_heads)*(c.head_dim??c.hidden_size/c.num_attention_heads);
+  return {maxContext:c.max_position_embeddings,kvBytes:!c.kv_lora_rank&&Number.isInteger(stride)&&stride>0&&stride<2**30?stride:undefined};
+}
+
+export async function fetchRevision(entry: typeof seeds[number], pin?:string,publicOnly=false) {
   // blobs=true includes the recursive file list and LFS pointers for this exact SHA.
   const repo = repoId.parse(entry.repo);
   const ref=pin?sha1.parse(pin):"main";
   const response = await fetch(
     `https://huggingface.co/api/models/${repo}/revision/${ref}?blobs=true`,
     { redirect: "error", signal: AbortSignal.timeout(30_000),
-      headers:process.env.HF_TOKEN ? {Authorization:"Bearer "+process.env.HF_TOKEN} : {} },
+      headers:!publicOnly && process.env.HF_TOKEN ? {Authorization:"Bearer "+process.env.HF_TOKEN} : {} },
   );
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
   const data=revision.parse(await response.json());
   if(data.id!==repo || (pin && data.sha!==pin))throw Error("Mismatched publisher");
-  if(data.cardData?.license==null && !data.tags?.some(tag=>tag.startsWith("license:")) &&
+  if(publicOnly && (data.gated || data.siblings.length>500 || !data.siblings.some(f=>f.lfs&&/\.(safetensors|gguf)$/i.test(f.rfilename))))throw Error("Unsupported public model");
+  if(!publicOnly && data.cardData?.license==null && !data.tags?.some(tag=>tag.startsWith("license:")) &&
     data.siblings.some(f=>f.rfilename==="README.md" && !f.lfs && f.size<1048576)){
     const readme=await fetch("https://huggingface.co/"+repo+"/raw/"+data.sha+"/README.md",
       {redirect:"error",signal:AbortSignal.timeout(15000),headers:process.env.HF_TOKEN?{Authorization:"Bearer "+process.env.HF_TOKEN}:{}});
@@ -121,7 +135,16 @@ export async function fetchRevision(entry: typeof seeds[number], pin?:string) {
       else if(repo.startsWith("deepseek-ai/") && text.includes("(LICENSE-MODEL)"))data.cardData={license:"deepseek"};
     }
   }
-  return parseRevision(entry,data);
+  const rev=parseRevision(entry,data);
+  let memory:ReturnType<typeof memoryConfig>={};
+  if(!publicOnly && rev.files.some(f=>f.path==="config.json"&&!f.isLfs&&f.sizeBytes<524288)){
+    try{
+      const config=await fetch("https://huggingface.co/"+repo+"/raw/"+data.sha+"/config.json",
+        {redirect:"error",signal:AbortSignal.timeout(10000)});
+      if(config.ok)memory=memoryConfig(await config.json());
+    }catch{ /* Optional configuration may require publisher access. */ }
+  }
+  return {...rev,model:{...rev.model,...memory}};
 }
 
 export async function saveRevision<T extends PgQueryResultHKT>(

@@ -156,6 +156,11 @@ After a schema change, run `pnpm db:generate`, review the migration and test it.
 Use a private, dedicated output directory. Install the CLI with `cargo install --locked --path cli`.
 
 ```sh
+weight-index search Qwen --vram 12 --gguf
+weight-index pull unsloth/Qwen3-32B-GGUF "*Q4_K_M*.gguf"
+weight-index scan
+weight-index update --check
+weight-index update
 weight-index pull --registry <origin> --snapshot <uuid> --out <directory>
 weight-index advertise-mirror --registry <origin> --snapshot <uuid> --url <public-https-directory>
 ```
@@ -172,3 +177,9 @@ Inspect installers before running them. They check the selected release artifact
 
 - macOS or Linux: `curl -fsSL https://weight-index-sandy.vercel.app/install.sh | sh`
 - Windows: `Invoke-RestMethod https://weight-index-sandy.vercel.app/install.ps1 | Invoke-Expression`
+
+## Local libraries
+
+Quote the optional pattern so the shell leaves it intact. The CLI matches * and ? against full paths without regard to ASCII case. Omit the pattern to download the entire snapshot, which may include many quants. The default destination includes the repository name and a commit prefix.
+
+Scan reads the public catalog and hashes matching-size weight files locally. It checks the default Hugging Face, LM Studio and Ollama libraries, including content-addressed blobs. Pass one or more directories to scan custom libraries. Only byte-identical indexed files match. The scanner never uploads local paths or hashes, changes your cache or registers a backup. Use verify on a complete dedicated snapshot to submit a proof.

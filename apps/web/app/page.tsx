@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { ArrowRight, ChevronRight, RefreshCw, Search, X } from "lucide-react";
-import { bytes, stats, useCatalog, useRead, type Model, type Stats } from "./registry";
+import { family, bytes, stats, useCatalog, useRead, type Model, type Stats } from "./registry";
 import { Activity } from "./activity";
 import { CoverageRing, licenseName, risks } from "./model-ui";
 import { Publisher } from "./marks";
@@ -33,12 +33,13 @@ function Network({ data }: { data?: Stats }) {
   </div>;
 }
 
-function Row({ model: m, open }: { model: Model, open: () => void }) {
+function Row({ model: m, open, siblings }: { siblings:number, model: Model, open: () => void }) {
   return <tr>
     <td><div className="identity">
       <Publisher repo={m.repo}/>
       <div className="min-w-0"><button onClick={open} aria-label={m.title + ", " + m.repo}>{m.title}</button>
-        <span>{m.publisher} &middot; {m.format==="gguf"?"GGUF":m.format} {m.vram?" / ~"+m.vram+" GB VRAM":""} &middot; <code title={m.hf_commit_sha}>{m.hf_commit_sha.slice(0,8)}</code></span></div>
+        <span>{m.publisher} &middot; {m.format==="gguf"?"GGUF":m.format} {m.vram?" / ~"+m.vram+" GB VRAM":""} &middot; <code title={m.hf_commit_sha}>{m.hf_commit_sha.slice(0,8)}</code></span>
+        <a className="family-link" href={"/models/"+m.repo}>{siblings>1?siblings+" variants":"Model page"} &rarr;</a></div>
     </div></td>
     <td className="size-cell" title={m.total_bytes+" bytes"}>{bytes(m.total_bytes)}</td>
     <td className="license"><div>{licenseName(m.license_name)}</div>
@@ -121,12 +122,20 @@ function Registry({ version, data, refresh, pending, select, finding, setFinding
         (!category || (category==="coding"?/code|coding|devstral|starcoder|programmer/i.test(m.title):
           category==="frontier"?m.variant==="base" && /^(Qwen|deepseek-ai|google|moonshotai|meta-llama|zai-org|MiniMaxAI|mistralai|Amazon-FMR)\//i.test(m.repo) && Number(m.total_bytes)>=30e9:
           m.variant==="uncensored")));
-  const ordered = sort && models ? [...models].sort((a, b) => {
+  const ranked = sort && models ? [...models].sort((a, b) => {
     const x = BigInt(a[sort.field]), y = BigInt(b[sort.field]);
     return (x < y ? -1 : x > y ? 1 : 0) * (sort.direction === "ascending" ? 1 : -1);
   }) : models?.slice().sort((a,b) => (!preserve && b.downloads-a.downloads) || a.verified_backup_count-b.verified_backup_count ||
     (BigInt(a.total_bytes)<BigInt(b.total_bytes)?-1:BigInt(a.total_bytes)>BigInt(b.total_bytes)?1:a.repo.localeCompare(b.repo)));
-  const lastPage = Math.max(0, Math.ceil((models?.length ?? 0) / pageSize) - 1);
+  const groups=new Map<string,number>();
+  for(const m of ranked??[])groups.set(family(m.title),(groups.get(family(m.title))??0)+1);
+  const displayed=new Set<string>();
+  const ordered=preserve?ranked:ranked?.filter(m=>{
+    const key=family(m.title);
+    if(displayed.has(key))return false;
+    displayed.add(key);return true;
+  });
+  const lastPage = Math.max(0, Math.ceil((ordered?.length ?? 0) / pageSize) - 1);
   const current = Math.min(page, lastPage);
   function go(to: number) {
     document.getElementById("registry")?.focus();
@@ -222,10 +231,10 @@ function Registry({ version, data, refresh, pending, select, finding, setFinding
             <th scope="col">Seeders</th>
           </tr></thead>
           <tbody>{ordered.slice(current * pageSize, (current + 1) * pageSize)
-            .map(m => <Row key={m.id} model={m} open={() => select(m)}/>)}</tbody>
+            .map(m => <Row siblings={groups.get(family(m.title))??1} key={m.id} model={m} open={() => select(m)}/>)}</tbody>
         </table>
         <div className="summary">
-          <span>{format(ordered.length)} {ordered.length === 1 ? "model" : "models"} · {totalSize(ordered)} total</span>
+          <span>{format(models?.length??0)} {models?.length===1?"model":"models"} &middot; {totalSize(models??[])} total{models&&models.length>ordered.length?" in "+ordered.length+" families":""}</span>
           {lastPage > 0 && <div className="paging">
             <span aria-live="polite">Page {current + 1}</span>
             <button disabled={!current} onClick={() => go(current - 1)}>Previous</button>
@@ -250,6 +259,7 @@ export default function Home() {
         </svg>weight-index</a>
       <nav aria-label="Registry navigation">
         <a href="#registry" aria-current={finding ? undefined : "page"} onClick={() => setFinding(false)}>Registry</a>
+        <a href="/submit">Submit model</a>
         <button onClick={() => show("activity")}>Recent activity</button>
       </nav>
       <button className="help" onClick={() => show("guide")}>How it works</button>
@@ -260,7 +270,7 @@ export default function Home() {
         pending={!result} refresh={()=>refresh(v=>v+1)} select={show}/>
       <footer>
         <Network data={result?.data}/>
-        <a href="/catalog.jsonl" download>Download catalog (JSONL)</a> &middot; <a href="/agent-setup.txt">Agent setup guide</a>
+        <a href="/submit">Submit model</a> &middot; <a href="/catalog.jsonl" download>Download catalog (JSONL)</a> &middot; <a href="/agent-setup.txt">Agent setup guide</a>
         <h2>How recovery works</h2>
         <p><strong>After a takedown</strong> weight-index shows which pinned revisions community members recently verified on their drives. This ledger coordinates backups. It hosts no files. Private NAS owners can verify cold storage without sharing. For eligible models, volunteers can offer independently checked HTTPS mirrors or opt into BitTorrent. Downloads go directly to those sources. Recovery still depends on a reachable copy.</p>
         <p><strong>Privacy</strong> Verification never joins a public BitTorrent swarm or exposes your IP to peers. Seeding is optional and can reveal your IP. Your public profile is off by default.</p>

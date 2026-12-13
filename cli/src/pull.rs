@@ -25,19 +25,30 @@ pub struct Options {
     file: Option<String>,
     #[arg(long, default_value = "https://weight-index-sandy.vercel.app")]
     registry: String,
+    #[arg(long, required_unless_present = "repo", conflicts_with = "repo")]
+    snapshot: Option<String>,
+    /// Publisher and repository, for example unsloth/Qwen3-32B-GGUF.
+    repo: Option<String>,
+    /// Quoted path glob. * matches across folders and ? matches one character.
+    #[arg(requires="repo",conflicts_with_all=["file","magnet"])]
+    pattern: Option<String>,
     #[arg(long)]
-    snapshot: String,
-    #[arg(long)]
-    out: PathBuf,
+    out: Option<PathBuf>,
 }
 
 #[derive(Deserialize)]
 struct Catalog {
     models: Vec<Model>,
+    next_cursor: Option<String>,
 }
 #[derive(Deserialize)]
 struct Model {
     hf_repo_id: String,
+    #[serde(default)]
+    format: String,
+    vram_gb_estimate: Option<u64>,
+    #[serde(default)]
+    downloads: u64,
     redistribution_allowed: bool,
     license_type: String,
     snapshots: [Pin; 1],
@@ -258,21 +269,113 @@ fn allowed(model: &Model) -> bool {
                 | ("bsd_3_clause", "bsd-3-clause")
         )
 }
-pub fn run(o: Options) -> Result<()> {
-    if !valid_id(&o.snapshot) {
-        return Err(INVALID);
+#[derive(clap::Args)]
+pub struct Search {
+    query: String,
+    #[arg(long)]
+    vram: Option<u64>,
+    #[arg(long)]
+    gguf: bool,
+    #[arg(long, default_value = "https://weight-index-sandy.vercel.app")]
+    registry: String,
+}
+fn find(client: &Registry, query: &str) -> Result<Vec<Model>> {
+    if query.is_empty()
+        || query.len() > 96
+        || !query
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._-/".contains(&b))
+    {
+        return Err("Use a model name or org/repo.");
     }
+    let mut found = Vec::new();
+    let mut cursor = String::new();
+    for _ in 0..100 {
+        let page: Catalog = client.get(&format!("/api/models?limit=100&q={query}{cursor}"))?;
+        found.extend(page.models);
+        match page.next_cursor {
+            None => return Ok(found),
+            Some(id) if valid_id(&id) => cursor = format!("&cursor={id}"),
+            _ => return Err(INVALID),
+        }
+    }
+    Err(INVALID)
+}
+pub fn search(o: Search) -> Result<()> {
+    let mut results = find(&Registry::connect(&o.registry, None)?, &o.query)?;
+    results.sort_by_key(|m| std::cmp::Reverse(m.downloads));
+    let mut count = 0;
+    for m in results {
+        if o.gguf && m.format != "gguf"
+            || o.vram
+                .is_some_and(|limit| m.vram_gb_estimate.is_none_or(|n| n > limit))
+        {
+            continue;
+        }
+        println!(
+            "{}  {}  {}  {}",
+            m.hf_repo_id,
+            m.format,
+            m.vram_gb_estimate
+                .map_or("unknown VRAM".into(), |n| format!("~{n} GB")),
+            if allowed(&m) {
+                "pull"
+            } else {
+                "verification only"
+            }
+        );
+        count += 1;
+    }
+    if count == 0 {
+        println!("No matching models.");
+    }
+    Ok(())
+}
+fn matches(pattern: &str, path: &str) -> bool {
+    let mut row = vec![false; path.chars().count() + 1];
+    row[0] = true;
+    for c in pattern.chars() {
+        let mut prev = row[0];
+        row[0] &= c == '*';
+        for (j, x) in path.chars().enumerate() {
+            let old = row[j + 1];
+            row[j + 1] = if c == '*' {
+                old || row[j]
+            } else {
+                prev && (c == '?' || c.eq_ignore_ascii_case(&x))
+            };
+            prev = old;
+        }
+    }
+    *row.last().unwrap()
+}
+pub fn run(o: Options) -> Result<()> {
     let client = Registry::connect(&o.registry, None)?;
-    let list: Catalog = client.get(&format!("/api/models?snapshot_id={}", o.snapshot))?;
-    let [model] = list.models.as_slice() else {
-        return Err(INVALID);
+    let models = if let Some(repo) = &o.repo {
+        find(&client, repo)?
+            .into_iter()
+            .filter(|m| m.hf_repo_id.eq_ignore_ascii_case(repo))
+            .collect()
+    } else {
+        let id = o
+            .snapshot
+            .as_deref()
+            .filter(|id| valid_id(id))
+            .ok_or(INVALID)?;
+        client
+            .get::<Catalog>(&format!("/api/models?snapshot_id={id}"))?
+            .models
+    };
+    let [model] = models.as_slice() else {
+        return Err("No unique repository match. Try weight-index search.");
     };
     if !allowed(model) {
         return Err("Verification only. Community retrieval is disabled.");
     }
     let p = &model.snapshots[0];
     let repo = &model.hf_repo_id;
-    if p.id != o.snapshot
+    if !valid_id(&p.id)
+        || o.snapshot.as_ref().is_some_and(|s| s != &p.id)
         || !valid_hex(&p.hf_commit_sha, 40)
         || p.mirrors.len() > 8
         || repo.split('/').count() != 2
@@ -292,6 +395,28 @@ pub fn run(o: Options) -> Result<()> {
             return Err("File not found in this revision.");
         }
     }
+    if let Some(pattern) = o.pattern {
+        if pattern.len() > 256 {
+            return Err("Pattern too long.");
+        }
+        files.retain(|f| matches(&pattern, &f.path));
+        if files.is_empty() {
+            return Err("No matching files in this revision.");
+        }
+    }
+    let out = o.out.unwrap_or_else(|| {
+        PathBuf::from(format!(
+            "{}-{}",
+            repo.replace('/', "--"),
+            &p.hf_commit_sha[..8]
+        ))
+    });
+    println!(
+        "Downloading {} files ({} bytes) into {}",
+        files.len(),
+        files.iter().map(|f| f.size_bytes).sum::<u64>(),
+        out.display()
+    );
     let sample = files.iter().max_by_key(|f| f.size_bytes).ok_or(INVALID)?;
     let mut ranked = Vec::new();
     let probe = agent(8);
@@ -320,8 +445,8 @@ pub fn run(o: Options) -> Result<()> {
         DefaultConnector::default(),
         PublicDns,
     );
-    fs::create_dir_all(&o.out).map_err(|_| "Cannot create output folder.")?;
-    let root = o.out.canonicalize().map_err(|_| INVALID)?;
+    fs::create_dir_all(&out).map_err(|_| "Cannot create output folder.")?;
+    let root = out.canonicalize().map_err(|_| INVALID)?;
     let download = agent(86400);
     for file in &files {
         let path = target(&root, file).map_err(|_| "Unsafe output directory.")?;
@@ -366,6 +491,13 @@ mod tests {
     use super::*;
     use std::io::Write;
 
+    #[test]
+    fn quant_globs() {
+        assert!(matches("*Q4_K_M*", "dir/model-q4_k_m-00001-of-00002.gguf"));
+        assert!(!matches("*Q4_K_M*", "model-Q8_0.gguf"));
+        assert!(!matches("model", "models"));
+        assert!(matches("a?c", "abc"));
+    }
     #[test]
     fn resume_requires_correct_range_and_pinned_hash() {
         let entry = ManifestFile {

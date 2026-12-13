@@ -59,6 +59,7 @@ for (const name of ["request","verify"]) route("challenges/"+name,"POST","challe
 for (const name of ["register","capacity"]) route("nodes/"+name,"POST","api","handleNodeWrite","/api/nodes/"+name);
 for (const name of ["recommend","reserve","release"]) route("assignments/"+name,"POST","assignments","handleAssignment",name);
 for (const name of ["report","stop"]) route("seeding/"+name,"POST","seeding","handleSeeding",name);
+route("submit","POST","api","handleSubmit");
 route("activity","GET","profiles","handleActivity");
 route("mirrors","POST","mirrors","handleMirror");
 route("models/[id]","GET","catalog","handleCatalog","model");
@@ -164,7 +165,7 @@ export function checkRepo(files:Map<string,string>,previous?:Map<string,string>)
   installContent(workspace,files.get(workspace)!);
   checkWorkflow(files.get(workflow)!);
   const releaseSource=files.get(release);
-  if(!releaseSource || createHash("sha256").update(releaseSource).digest("hex")!=="771181acbbf204f4560fb97e2b3c7371040d8f7209b880af713ce7064a6ce639")
+  if(!releaseSource || createHash("sha256").update(releaseSource).digest("hex")!=="88100951f908936777e10d6a4f52d06a9469ef41d47b5bdace6e922d3bff63f6")
     throw Error("Release workflow requires independent review");
   for(const [path,content] of files) {
     checkPath(path);

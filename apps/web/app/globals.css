@@ -248,12 +248,12 @@ dialog code { font-size:12px; line-height:1.65; white-space:pre-wrap; user-selec
   .search { width:100%; font-size:16px; }
   .filters { justify-content:space-between; gap:6px; flex-wrap:wrap; }
   .filters button { font-size:13px; }
-  table, tbody { display:block; }
-  thead, thead tr { display:flex; }
-  thead tr { width:100%; gap:24px; }
-  thead th:not(:nth-child(2),:nth-child(4)) { display:none; }
-  thead th:nth-child(2), thead th:nth-child(4) { width:auto; padding:0; border:0; }
-  tbody tr {
+  .ledger table, .ledger tbody { display:block; }
+  .ledger thead, .ledger thead tr { display:flex; }
+  .ledger thead tr { width:100%; gap:24px; }
+  .ledger thead th:not(:nth-child(2),:nth-child(4)) { display:none; }
+  .ledger thead th:nth-child(2), .ledger thead th:nth-child(4) { width:auto; padding:0; border:0; }
+  .ledger tbody tr {
     display:grid;
     grid-template-columns:auto 1fr auto;
     align-items:center;

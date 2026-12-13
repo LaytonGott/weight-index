@@ -549,6 +549,7 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
         await page.getByText("GPU memory by context").waitFor();
         await page.getByText("Q4_K_M",{exact:false}).first().waitFor();
         assert.equal(await page.locator(".memory tbody tr").count(),4);
+        assert.deepEqual(await page.locator(".memory th:visible").allTextContents(),["Weights","4K","8K","32K"]);
         assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
         assert.deepEqual(problems,[]);
         const form=await browser.newPage();

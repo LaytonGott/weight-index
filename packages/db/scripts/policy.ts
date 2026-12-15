@@ -55,6 +55,7 @@ for (const name of ["models","stats","manifest"]) route(name,"GET","catalog","ha
 for (const name of ["request","verify"]) route("challenges/"+name,"POST","challenges","handleChallenge","/api/challenges/"+name);
 for (const name of ["register","capacity"]) route("nodes/"+name,"POST","api","handleNodeWrite","/api/nodes/"+name);
 for (const name of ["recommend","reserve","release"]) route("assignments/"+name,"POST","assignments","handleAssignment",name);
+for (const name of ["list","withdraw"]) route("backups/"+name,"POST","backups","handleBackup",name);
 for (const name of ["report","stop"]) route("seeding/"+name,"POST","seeding","handleSeeding",name);
 route("activity","GET","profiles","handleActivity");
 route("profile","POST","profiles","handleProfile");
@@ -145,7 +146,7 @@ export function baseCommit(env:Record<string,string|undefined>) {
   return base;
 }
 
-export const securityTests=["assignments","auth","bank","catalog","challenges","nodes","policy",
+export const securityTests=["assignments","auth","backups","bank","catalog","challenges","nodes","policy",
   "profiles","proof","registry","swarm","verify"].map(name=>"packages/db/scripts/"+name+".test.ts")
   .concat("packages/db/scripts/dashboard.browser.ts","packages/db/scripts/release.rehearsal.ts");
 

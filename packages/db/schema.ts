@@ -363,6 +363,8 @@ export const nodeBackups = pgTable(
     lastPassedAt: timestamp("last_passed_at", { withTimezone: true }),
     lastFailedAt: timestamp("last_failed_at", { withTimezone: true }),
     consecutiveFailures: integer("consecutive_failures").notNull().default(0),
+    /** Set when the node says it deleted its copy. Only proofs issued later count. */
+    withdrawnAt: timestamp("withdrawn_at", { withTimezone: true }),
     createdAt: createdAt(),
   },
   (t) => [

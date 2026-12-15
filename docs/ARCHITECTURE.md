@@ -68,7 +68,7 @@ Defined in `packages/db/schema.ts`.
 | `write_receipts` | Short-lived, unique (public key, request nonce) entries with database acceptance times for replay defense and quotas, including registration. |
 | `seeding_leases` | One signed report per node and revision, bound to the published hash for one hour. |
 | `reservations` | One time-limited storage plan per node and exact snapshot. Only private assignment functions access plans. |
-| `node_backups` | A node's claim to hold one file, its verification state and its opt-in flag `is_seeding` (default false). |
+| `node_backups` | A node's claim to hold one file, its verification state, its opt-in flag `is_seeding` (default false) and nullable `withdrawn_at`. |
 | `verification_challenges` | Challenge bank and issued challenges, with trusted expected digest and outcome. |
 
 ### Snapshots and checksums
@@ -156,6 +156,7 @@ Never trusted as a reference: another node's answer, a majority of nodes, the ch
 - A `node_backups` row is **verified** when its latest issued challenge passed, it passed within the last 30 days, and it has no failure since.
 - A node counts toward a snapshot only if it has a verified backup of **every nonempty** file in that snapshot and there is at least one such file.
 - **Verified independent backup count** for a snapshot = number of distinct active Ed25519 identities meeting that bar. Distinct keys cannot prove distinct people or hardware.
+- A withdrawal ends a copy at once. Passes on challenges issued at or before `withdrawn_at` no longer count, reserve budget or allow pass reuse. Only a later challenge counts the copy again.
 - Read counts from the `verified_backup_counts` view. It requires active nodes, claims and recent passes on the latest issued challenges. The claim status alone carries no authority. An open challenge disqualifies the file until it passes. Retire nodes instead of deleting them.
 - Restrict writes to challenge references and outcomes to trusted services. Runtime roles must never own tables or have DDL or TRUNCATE privileges.
 
@@ -244,6 +245,14 @@ Proof requests and plans use the same union of file IDs from live reservations, 
 ### POST /api/assignments/release
 
 Send only `reservation_id`. Success returns 200 with `released` equal to that ID. A foreign, expired or missing reservation returns `404 reservation_not_found`. A later booking gets a fresh ID, so a delayed release cannot cancel it.
+
+### POST /api/backups/list
+
+Sign `{}`. Success returns 200 with decimal strings `capacity_bytes` and `committed_bytes`, integer `total_holdings` and up to 200 `holdings`, most widely held first. Each holding has `snapshot_id`, `hf_repo_id`, decimal strings `committed_bytes` and `total_bytes`, integer `verified_copies` (all active keys, including this one) and booleans `complete`, `current` and `planned`. A holding is any snapshot with files in this key's committed budget. Responses are private and never cached. They never include other keys, nonces or digests.
+
+### POST /api/backups/withdraw
+
+Send only `snapshot_id` when you deleted your copy. The database locks the node, ends its plan for that snapshot, marks its file claims withdrawn, clears its seeding opt-in and report, and stops counting the copy at once. Past proofs remain in the ledger. Success returns 200 with `withdrawn` equal to that ID, also when repeated. `404 backup_not_found` means the key has no claim or plan for the snapshot. `409 challenge_open` means an unexpired challenge for the snapshot is outstanding. Let it settle first, so no deleted copy can answer it. Both routes use the signed-write admission and size limits. Unknown, duplicate and escaped fields return `400 invalid_backup`.
 
 ### POST /api/challenges/request
 
@@ -358,6 +367,8 @@ The client discards magnet strings and infohashes after checking eligibility. On
 Verify each full file before spending a reference. Reject traversal, device aliases, links, duplicate file identities and changes to identity, size or change times. Unix opens each component relative to an open directory with no-follow. Windows checks reparse points and final handle names while holding directories open. Use a dedicated, stable tree controlled by the contributor. The CLI cannot guarantee atomic snapshots of a concurrently modified filesystem.
 
 Check the database deadline against the local clock before reading a sample. Send only the challenge ID and digest. Require a matching, positive server verdict. Pause 61 seconds between batches of 50 files to leave room under the write quota. Run 1 to 12 cycles, scheduling starts 192 to 624 hours apart by wall clock. Check time at least once per minute while awake. Unanswered challenges count as failures on expiry. Each cycle starts from a fresh pin check and full hash pass.
+
+`use` reads the public catalog and the key's own holdings, then picks drops locally. A copy qualifies only if it is complete, current, not planned, not on the local in-use list and at least three other keys hold it. It withdraws each drop before printing download and verify commands. It never deletes, downloads or uploads files.
 
 ## Protocol testing
 

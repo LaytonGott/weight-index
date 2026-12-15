@@ -169,6 +169,13 @@
       "when": 1797030260172,
       "tag": "0023_profile_status",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1797300439239,
+      "tag": "0024_backup_withdrawals",
+      "breakpoints": true
     }
   ]
 }

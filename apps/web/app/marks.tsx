@@ -27,6 +27,10 @@ function mark(repo: string) {
   return key === "google" && /^gemma(?:-|$)/i.test(model) ? "gemma-color" : logos.get(key);
 }
 
+export function hasMark(repo: string) {
+  return mark(repo) !== undefined;
+}
+
 export function tint(repo: string) {
   return tints.get(mark(repo) ?? "") ?? "#a9b8d8";
 }

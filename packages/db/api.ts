@@ -82,7 +82,9 @@ export function database(scope: "writes" | "catalog" | "activity" = "writes") {
   const pool = new Pool({
     onConnect:checkWebRole,
     connectionString, max: scope === "activity" ? 1 : scope === "catalog" ? 2 : 8,
-    connectionTimeoutMillis: scope === "writes" ? 3000 : 1000, statement_timeout: 5000,
+    // A sleeping database can take a few seconds to accept a new connection.
+    // One second turned those wakeups into 503s on public reads.
+    connectionTimeoutMillis: scope === "writes" ? 3000 : 4000, statement_timeout: 5000,
   });
   pool.on("error", () => console.error("Database connection lost"));
   return connections[scope] = drizzle(pool);

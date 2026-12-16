@@ -1,11 +1,11 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { ArrowRight, ChevronRight, RefreshCw, Search, X } from "lucide-react";
 import { family, bytes, stats, useCatalog, useRead, type Model, type Stats } from "./registry";
 import { Activity } from "./activity";
 import { CoverageRing, licenseName, risks } from "./model-ui";
-import { Publisher } from "./marks";
+import { Publisher, tint } from "./marks";
 import { Details, Guide, Modal } from "./panels";
 
 const thresholds = { all: "All current revisions", critical: "No verified backups",
@@ -34,7 +34,7 @@ function Network({ data }: { data?: Stats }) {
 }
 
 function Row({ model: m, open, siblings }: { siblings:number, model: Model, open: () => void }) {
-  return <tr>
+  return <tr style={{ "--tint": tint(m.repo) } as CSSProperties}>
     <td><div className="identity">
       <Publisher repo={m.repo}/>
       <div className="min-w-0"><button onClick={open} aria-label={m.title + ", " + m.repo}>{m.title}</button>

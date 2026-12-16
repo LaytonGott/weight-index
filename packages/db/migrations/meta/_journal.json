@@ -204,6 +204,13 @@
       "when": 1797123728146,
       "tag": "0028_public_index",
       "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1797462561483,
+      "tag": "0029_catalog_speed",
+      "breakpoints": true
     }
   ]
 }

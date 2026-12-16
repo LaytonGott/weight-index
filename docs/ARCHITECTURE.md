@@ -147,7 +147,7 @@ The private importer reads non-LFS files (up to 64 MiB) at the sealed commit and
 
 This mode trusts HF and its HTTPS CDN for the returned ranges. The pinned commit and linked LFS hash bind the resolver response. They cannot authenticate an individual range against a whole-file SHA-256. Require 206 with exact coordinates, size and body length. Never forward HF_TOKEN on redirects. Use the local verifier for independent full-file validation.
 
-Migration 0024 extends verified_backup_counts with bank_ready, exposed on each catalog snapshot. It requires checksums and an unused reference per nonempty file after reserving a renewal for recent holders. It conveys no private tuples, does not reserve capacity and can change before issuance. Existing CLI clients ignore this additive field and check each challenge directly.
+Migration 0024 extends verified_backup_counts with bank_ready, exposed on each catalog snapshot. It requires checksums and an unused reference per nonempty file after reserving a renewal for recent holders. It conveys no private tuples, does not reserve capacity and can change before issuance. Existing CLI clients ignore this additive field and check each challenge directly. Migration 0029 adds a partial index on passed challenges by file and response time. bank_ready checks for a recent pass on every file, and without the index each check scanned the whole challenge table, so catalog pages hit the 5 second statement timeout once banks were built.
 
 Never trusted as a reference: another node's answer, a majority of nodes, the challenged node's own claim, or a digest derived from metadata.
 

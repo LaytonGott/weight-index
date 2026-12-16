@@ -165,32 +165,24 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
           await text("Loading models...");
         } finally { await lock.query("ROLLBACK"); lock.release(); }
         await page.getByText("No models yet").waitFor();
-        assert.equal(await button("Find & Run").getAttribute("aria-pressed"),"true");
-        await button("Preserve Storage").click();
-        await button("Find models to preserve").click();
-        await button("Show all models").click();
-        await page.getByText("No models yet").waitFor();
+        assert.equal(await button("All").getAttribute("aria-pressed"),"true");
+        assert.equal(await page.getByLabel("Sort models").inputValue(),"copies");
         t.diagnostic("Loaded empty registry");
         await pg.pool.query("REVOKE SELECT ON models FROM weight_index_app");
         await page.getByRole("button",{name:/Refresh registry/}).click();
         await page.getByText("Could not load the registry.").waitFor();
-        await page.getByText("Statistics unavailable.").waitFor();
         await pg.pool.query("GRANT SELECT ON models TO weight_index_app");
         const contributor=await seed(pg,origin);
         await button("Try again").click();
         await button("Shared, Example/Shared").waitFor();
-        await button("Retry").click();
+        await page.getByRole("button",{name:/Refresh registry/}).click();
         await text("4 verified backups");
-        await button("Find & Run").click();
-        await page.getByLabel("Format",{exact:true}).selectOption("gguf");
-        await page.getByText("No matching models").waitFor();
-        await button("Preserve Storage").click();
-        await text("2 models have no verified backups.");
         assert.deepEqual(await page.locator(".network li").allTextContents(),
           ["4 verified backups","16.4 KB verified storage","1 active seeder"]);
         assert.deepEqual((await page.locator("tbody .status").allTextContents()).sort(),
           ["At risk","Critical","Critical","Healthy"]);
-        assert.deepEqual(await page.locator(".filters span").allTextContents(),["4","2","1","1"]);
+        // All, Needs copies (fewer than 3 verified), Shareable (MIT and Apache fixtures).
+        assert.deepEqual(await page.locator(".filters span").allTextContents(),["4","3","3"]);
         await text("4 models · 16.4 KB total");
         await button("Shared, Example/Shared").waitFor();
         assert.equal(await page.locator("tbody tr").count(),4);
@@ -236,25 +228,23 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
         await button("Close").click();
         await search.focus();
         await page.keyboard.press("Tab");
-        await focused("Contribute storage");
-        await button("All models").focus();
+        await focused("Your node");
+        const sort = page.getByLabel("Sort models");
+        await sort.focus();
         await page.keyboard.press("Tab");
-        await focused("Critical");
+        await focused("All");
         await page.keyboard.press("Tab");
-        await focused("At risk");
+        await focused("Needs copies");
+        await page.keyboard.press("Tab");
+        await focused("Shareable");
         await page.keyboard.press("Space");
         await button("Restricted, Example/Restricted").waitFor({state:"detached"});
         await button("Shared, Example/Shared").waitFor();
-        assert.equal(await page.locator("tbody tr").count(),1);
+        assert.equal(await page.locator("tbody tr").count(),3);
         const row = button("Shared, Example/Shared");
-        await page.keyboard.press("Tab");
-        await focused("Healthy");
-        await page.keyboard.press("Tab");
-        const sizeSort = page.getByRole("button",{name:/^size$/i});
-        const backupSort = page.getByRole("button",{name:/^backups$/i});
-        assert.ok(await sizeSort.evaluate(el => document.activeElement === el));
-        await page.keyboard.press("Tab");
-        assert.ok(await backupSort.evaluate(el => document.activeElement === el));
+        await sort.selectOption("most");
+        assert.equal(await page.locator("tbody tr .identity button").first().textContent(),"Shared");
+        await button("Shareable").focus();
         await page.keyboard.press("Tab");
         await focused("Shared, Example/Shared");
         await page.keyboard.press("Enter");
@@ -314,13 +304,12 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
         await page.keyboard.press("Escape");
         await dialog.waitFor({state:"detached"});
         assert.ok(await row.evaluate(el => document.activeElement === el));
-        await button("Healthy").click();
+        await button("All").click();
         await button("Restricted, Example/Restricted").click();
         await text("Verification only. Direct mirrors disabled by model license.");
         assert.equal(await button("Copy pull command").count(),0);
         assert.equal(await button("Copy magnet").count(),0);
         await button("Close").click();
-        await button("Critical").click();
         await button("Unpublished, Lab/Unpublished").click();
         assert.equal(await button("Copy magnet").count(),0);
         await text("Waiting for 6 trusted checksums.");
@@ -337,17 +326,6 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
         assert.ok(await dialog.locator("#files").evaluate(el => el===document.activeElement));
         assert.equal(await dialog.locator("li").count(),2);
         await button("Close").click();
-        await button("Find models to preserve").click();
-        await button("Shared, Example/Shared").waitFor();
-        assert.equal(await button("Unpublished, Lab/Unpublished").count(),0);
-        assert.equal(await button("Restricted, Example/Restricted").count(),0);
-        const space = page.getByLabel(/Free space/);
-        await space.fill("1e5");
-        await text("Enter a positive amount up to 9,007,199 GB.");
-        assert.equal(await page.locator("tbody tr").count(),0);
-        await space.fill("1");
-        await page.getByLabel("Storage unit").selectOption("GB");
-        await text("1 model fits 1 GB");
         await page.setViewportSize({width:320,height:800});
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
         await capture("finder-320");
@@ -358,7 +336,6 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
         await page.evaluate(() => navigator.clipboard.writeText("untouched"));
         await page.setViewportSize({width:1280,height:720});
         await button("Close").click();
-        await button("Show all models").click();
         await search.fill("bad input");
         await text("Use a publisher or model ID without spaces.");
         await search.fill("notfound");
@@ -380,13 +357,13 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
           assert.ok(bounds.every(Boolean));
           if (process.env.UI_CAPTURE === "1") await page.screenshot({path:join(web,`.next/mobile-${width}.png`),fullPage:true});
           assert.equal(await page.locator("tr").filter({hasText:"Shared"}).locator(".seeds").count(),0);
-          await button("How it works").click();
+          await button("Docs").click();
           await dialog.getByText("Which models need help?").waitFor();
           await dialog.getByRole("button",{name:"Contribute storage"}).click();
           await dialog.getByLabel(/Available space/).waitFor();
           await capture("setup-"+width);
           await button("Close").click();
-          await button("Contribute storage").click();
+          await button("Your node").click();
           await dialog.waitFor();
           assert.ok((await dialog.innerText()).includes("register --registry "+origin+" --bytes"));
           assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth));
@@ -472,17 +449,17 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
         await button("Next").waitFor();
         await page.locator("tbody tr").nth(9).waitFor();
         assert.deepEqual(await rows.allTextContents(),first);
-        await sizeSort.click();
+        await sort.selectOption("smallest");
         assert.equal(await rows.first().textContent(),"Shared");
         assert.deepEqual((await rows.allTextContents()).slice(1,8),Array.from({length:7},(_,i)=>"Model-"+i));
-        await sizeSort.click();
+        await sort.selectOption("largest");
         assert.equal(await page.locator("th[aria-sort=descending]").count(),1);
         await button("Next").click();
         assert.deepEqual(await rows.allTextContents(),["Shared"]);
-        await backupSort.click();
+        await sort.selectOption("copies");
         assert.equal(await rows.count(),10);
         assert.ok(!(await rows.allTextContents()).includes("Restricted"));
-        await backupSort.click();
+        await sort.selectOption("most");
         assert.equal(await rows.first().textContent(),"Restricted");
         await page.locator("tbody tr").first().click({position:{x:16,y:16}});
         await dialog.getByText("Revision details").click();
@@ -520,8 +497,7 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
         await search.fill("");
         await button("Refresh registry").click();
         await button("Next").waitFor();
-        await sizeSort.click();
-        await sizeSort.click();
+        await sort.selectOption("largest");
         for (const [repo,logo] of samples) {
           if (!logo) continue;
           const row = page.getByRole("row").filter({has:button(repo.split("/")[1] + ", " + repo)});
@@ -529,7 +505,7 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
           assert.equal(await image.getAttribute("src"), "/logos/" + logo + ".svg");
           await image.evaluate(async el => { await (el as HTMLImageElement).decode(); });
         }
-        await sizeSort.evaluate(el => (el as HTMLElement).blur());
+        await sort.evaluate(el => (el as HTMLElement).blur());
         for (const width of [320,390,768,791,961,1151,1440]) {
           await page.setViewportSize({width,height:850});
           if (process.env.UI_CAPTURE === "1" && [320,390,768,1440].includes(width)) {

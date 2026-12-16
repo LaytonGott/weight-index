@@ -1,20 +1,28 @@
 "use client";
 
 import { useEffect, useRef, useState, type CSSProperties } from "react";
-import { ArrowRight, Download, RefreshCw, Search, X } from "lucide-react";
+import { HardDrive, RefreshCw, Search, Share, X } from "lucide-react";
 import { family, bytes, stats, useCatalog, useRead, type Model, type Stats } from "./registry";
 import { Activity } from "./activity";
-import { CoverageRing, licenseName, risks } from "./model-ui";
-import { Publisher, tint } from "./marks";
+import { CoverageRing, risks } from "./model-ui";
+import { hasMark, Publisher, tint } from "./marks";
 import { Details, Guide, Modal } from "./panels";
 
-const thresholds = { all: "All current revisions", critical: "No verified backups",
-  at_risk: "1 or 2 verified backups", healthy: "3 or more verified backups" };
-type Filter = keyof typeof risks;
+const views = {
+  all: { label: "All", match: () => true },
+  needs: { label: "Needs copies", match: (m: Model) => m.verified_backup_count < 3 },
+  shareable: { label: "Shareable", match: (m: Model) => m.eligible },
+};
+type View = keyof typeof views;
+const orders = { copies: "Fewest copies", most: "Most copies", downloads: "Most downloaded", largest: "Largest", smallest: "Smallest" };
+type Order = keyof typeof orders;
 const format = (n: number) => n.toLocaleString("en-US");
 const clock = new Intl.DateTimeFormat("en-US", {
   hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: "America/Chicago", timeZoneName: "short",
 });
+const size = (m: Model) => BigInt(m.total_bytes);
+const compare = (x: bigint, y: bigint) => x < y ? -1 : x > y ? 1 : 0;
+const owner = (m: Model) => m.repo.split("/")[0] ?? "";
 
 function Sync({ data, loading, refresh }: { data?: Stats, loading: boolean, refresh: () => void }) {
   return <div className="sync">
@@ -39,15 +47,14 @@ function Row({ model: m, open, siblings }: { siblings:number, model: Model, open
       <Publisher repo={m.repo}/>
       <div className="min-w-0"><button onClick={open} aria-label={m.title + ", " + m.repo}>{m.title}</button>
         <span>{m.publisher} &middot; <span className="size-cell" title={m.total_bytes+" bytes"}>{bytes(m.total_bytes)}</span>
-          {m.format==="gguf"?" \u00b7 GGUF":""}{m.vram?" \u00b7 ~"+m.vram+" GB VRAM":""}
-          {m.eligible && !!m.seeders && <span className="seeds">{format(m.seeders ?? 0)} {m.seeders === 1 ? "seeder" : "seeders"}</span>}</span>
-        {siblings>1 && <a className="family-link" href={"/models/"+m.repo}>{siblings} variants &rarr;</a>}</div>
+          {!!m.seeders && m.eligible && <span className="seeds">{format(m.seeders)} {m.seeders === 1 ? "seeder" : "seeders"}</span>}
+          {siblings>1 && <> &middot; <a className="family-link" href={"/models/"+m.repo}>{siblings} variants</a></>}</span></div>
     </div></td>
     <td className="actions">
-      {m.eligible && <button className="download" aria-label={"Download "+m.repo} title={licenseName(m.license_name)+". Free to share."} onClick={open}>
-        <Download size={15} aria-hidden="true"/></button>}
-      <div className="copies" title={format(m.verified_backup_count)+" of 3 verified backups"}>
-        <CoverageRing model={m} size={38}/>
+      {m.eligible && <button className="download" aria-label={"Pull "+m.repo} title="Free to share" onClick={open}>
+        <Share size={15} aria-hidden="true"/></button>}
+      <div className="copies" title={format(m.verified_backup_count)+" of 3 verified copies"}>
+        <CoverageRing model={m} size={36}/>
         <span className="count" aria-hidden="true">{format(m.verified_backup_count)}</span>
         <span className="status sr-only">{risks[m.risk]}</span>
       </div>
@@ -55,13 +62,10 @@ function Row({ model: m, open, siblings }: { siblings:number, model: Model, open
   </tr>;
 }
 
-type SortKey = "total_bytes" | "verified_backup_count";
-type Sort = { field: SortKey, direction: "ascending" | "descending" };
 const pageSize = 10;
 
 function totalSize(models: Model[]) {
-  const sum = models.reduce((total, m) => total + BigInt(m.total_bytes), BigInt(0));
-  return bytes(sum.toString());
+  return bytes(models.reduce((total, m) => total + size(m), BigInt(0)).toString());
 }
 
 // A pasted Hugging Face link becomes its repository ID.
@@ -70,29 +74,16 @@ function term(input: string) {
   return /^https:\/\/(?:www\.)?huggingface\.co\/([\w.-]+\/[\w.-]+)\/?(?:[?#].*)?$/.exec(value)?.[1] ?? value;
 }
 
-function Registry({ version, data, refresh, pending, select, finding, setFinding, input, setInput }: {
-  finding: boolean, setFinding: (on:boolean) => void, data?:Stats, pending:boolean, refresh:()=>void,
-  version: number, select: (model: Model) => void, input: string, setInput: (value: string) => void,
+function Registry({ version, data, refresh, pending, select, input, setInput }: {
+  data?:Stats, pending:boolean, refresh:()=>void, version: number, select: (model: Model) => void,
+  input: string, setInput: (value: string) => void,
 }) {
   const [query, setQuery] = useState("");
-  const [risk, setRisk] = useState<Filter>("all");
+  const [view, setView] = useState<View>("all");
+  const [publisher, setPublisher] = useState("");
+  const [order, setOrder] = useState<Order>("copies");
   const [page, setPage] = useState(0);
-  const [sort, setSort] = useState<Sort>();
   const [retry, setRetry] = useState(0);
-  const counts=data?.counts;
-  const [preserve,setPreserve]=useState(false);
-  const [memory,setMemory]=useState("");
-  const [kind,setKind]=useState("");
-  const [category,setCategory]=useState("");
-  function mode(on:boolean){setPreserve(on);setFinding(false);setSort(undefined);clear();}
-  const [space,setSpace]=useState("2");
-  const [unit,setUnit]=useState("TB");
-  const limit=/^\d{1,7}(?:\.\d{1,3})?$/.test(space)
-    ? BigInt(Math.round(Number(space)*1000)) * (unit==="TB"?1000000000n:1000000n) : 0n;
-  const badSpace=finding && (!limit || limit>9007199000000000n);
-  function find() {
-    clear(); setSort(undefined); setFinding(true);
-  }
   const wanted = term(input);
   const invalid = /[^a-zA-Z0-9._/-]/.test(wanted);
   useEffect(() => {
@@ -102,30 +93,25 @@ function Registry({ version, data, refresh, pending, select, finding, setFinding
   }, [wanted, invalid]);
   const params = new URLSearchParams({ limit: "100" });
   if (query) params.set("q", query);
-  if (risk !== "all") params.set("risk", risk);
   const result = useCatalog("/api/models?" + params, retry + version);
   const loading = !result || query !== wanted;
-  const models = finding ? result?.data?.filter(m => m.bank_ready && m.files_missing_sha256 === 0 &&
-    m.verified_backup_count < 3 && BigInt(m.total_bytes) <= limit)
-
-    : preserve ? result?.data : result?.data?.filter(m=>
-        (!memory || (m.vram && (memory==="48+"?m.vram>=48:m.vram<=Number(memory)))) &&
-        (!kind || m.format===kind) &&
-        (!category || (category==="coding"?/code|coding|devstral|starcoder|programmer/i.test(m.title):
-          category==="frontier"?m.variant==="base" && /^(Qwen|deepseek-ai|google|moonshotai|meta-llama|zai-org|MiniMaxAI|mistralai|Amazon-FMR)\//i.test(m.repo) && Number(m.total_bytes)>=30e9:
-          m.variant==="uncensored")));
-  const ranked = sort && models ? [...models].sort((a, b) => {
-    const x = BigInt(a[sort.field]), y = BigInt(b[sort.field]);
-    return (x < y ? -1 : x > y ? 1 : 0) * (sort.direction === "ascending" ? 1 : -1);
-  }) : models?.slice().sort((a,b) => (!preserve && b.downloads-a.downloads) || a.verified_backup_count-b.verified_backup_count ||
-    (BigInt(a.total_bytes)<BigInt(b.total_bytes)?-1:BigInt(a.total_bytes)>BigInt(b.total_bytes)?1:a.repo.localeCompare(b.repo)));
-  const groups=new Map<string,number>();
-  for(const m of ranked??[])groups.set(family(m.title),(groups.get(family(m.title))??0)+1);
-  const displayed=new Set<string>();
-  const ordered=preserve?ranked:ranked?.filter(m=>{
-    const key=family(m.title);
-    if(displayed.has(key))return false;
-    displayed.add(key);return true;
+  const all = result?.data;
+  const publishers = [...new Map((all ?? []).filter(m => hasMark(m.repo)).map(m => [owner(m), m.repo])).entries()].slice(0, 8);
+  const models = all?.filter(m => views[view].match(m) && (!publisher || owner(m) === publisher));
+  const ranked = models?.slice().sort((a, b) =>
+    order === "largest" ? compare(size(b), size(a)) :
+    order === "smallest" ? compare(size(a), size(b)) :
+    order === "most" ? b.verified_backup_count - a.verified_backup_count :
+    order === "downloads" ? b.downloads - a.downloads :
+    a.verified_backup_count - b.verified_backup_count || b.downloads - a.downloads ||
+    compare(size(a), size(b)) || a.repo.localeCompare(b.repo));
+  const groups = new Map<string,number>();
+  for (const m of ranked ?? []) groups.set(family(m.title), (groups.get(family(m.title)) ?? 0) + 1);
+  const shown = new Set<string>();
+  const ordered = ranked?.filter(m => {
+    const key = family(m.title);
+    if (shown.has(key)) return false;
+    shown.add(key); return true;
   });
   const lastPage = Math.max(0, Math.ceil((ordered?.length ?? 0) / pageSize) - 1);
   const current = Math.min(page, lastPage);
@@ -134,77 +120,40 @@ function Registry({ version, data, refresh, pending, select, finding, setFinding
     setPage(to);
   }
   function clear() {
-    setMemory("");setKind("");setCategory("");setInput(""); setQuery(""); setRisk("all"); setPage(0);
+    setInput(""); setQuery(""); setView("all"); setPublisher(""); setPage(0);
   }
-  function sortButton(field: SortKey, label: string) {
-    const active = sort?.field === field ? sort.direction : undefined;
-    return <button aria-label={label} onClick={() => {
-      setSort({ field, direction: active === "ascending" ? "descending" : "ascending" });
-      setPage(0);
-    }}>{label}{active && <span aria-hidden="true">{active === "ascending" ? "↑" : "↓"}</span>}</button>;
-  }
+  const sizeSort = order === "largest" ? "descending" : order === "smallest" ? "ascending" : undefined;
+  const copySort = order === "copies" ? "ascending" : order === "most" ? "descending" : undefined;
   return <section className="registry" id="registry" tabIndex={-1} aria-label="Model registry">
     <div className="heading">
-      <div className="title-row">
-        <h1>{preserve ? "Preserve storage" : "Models"}</h1>
-        <div className="modes" role="group" aria-label="Browse models">
-          <button aria-pressed={!preserve} onClick={()=>mode(false)}>Find &amp; Run</button>
-          <button aria-pressed={preserve} onClick={()=>mode(true)}>Preserve Storage</button>
-        </div>
-      </div>
-      {preserve && <>
-        <p className="purpose">{pending ? <span role="status">Loading statistics...</span> :
-          !counts ? <span role="alert">Statistics unavailable. <button onClick={refresh}>Retry</button></span> :
-          <strong>{format(counts.critical)} {counts.critical===1?"model has":"models have"} no verified backups. </strong>}
-          Keep a checked copy on your drive. Verifying never joins a swarm.</p>
-        <form className="finder" onSubmit={event=>{event.preventDefault();find();}}>
-          <div>I have <input aria-label="Free space" value={space} inputMode="decimal" maxLength={11}
-            aria-invalid={badSpace} onChange={e=>{setSpace(e.target.value); setPage(0);}}/>
-            <select aria-label="Storage unit" value={unit} onChange={e=>{setUnit(e.target.value); setPage(0);}}>
-              <option>TB</option><option>GB</option>
-            </select> free</div>
-          <button className="action">Find models to preserve <ArrowRight size={16}/></button>
-          {finding && <span className="fit" aria-live="polite">{badSpace || loading || !ordered || invalid ? "" :
-            format(ordered.length)+(ordered.length===1?" model fits":" models fit")+" "+space+" "+unit}</span>}
-          {finding && <button type="button" className="secondary" onClick={()=>{clear();setFinding(false);}}>Show all models</button>}
-        </form></>}
+      <h1>All models</h1>
+      <select className="order" aria-label="Sort models" value={order} onChange={e => { setOrder(e.target.value as Order); setPage(0); }}>
+        {(Object.keys(orders) as Order[]).map(key => <option key={key} value={key}>{orders[key]}</option>)}
+      </select>
     </div>
     <div className="tools">
-      {!finding && <div className="filters" role="group" aria-label="Backup status">
-        {(Object.keys(risks) as Filter[]).map(key => <button key={key} aria-pressed={risk === key} className={key}
-          aria-label={risks[key]} title={thresholds[key]}
-          aria-description={(counts ? format(counts[key]) + ". " : "") + thresholds[key]}
-          onClick={() => { setRisk(key); setPage(0); }}>{risks[key]}{counts && <span>{format(counts[key])}</span>}</button>)}
-      </div>}
-      {!preserve && <div className="choices">
-        <select aria-label="VRAM" title="Estimates use the smallest GGUF or full weights. Longer contexts need more." value={memory} onChange={e=>{setMemory(e.target.value);setPage(0);}}>
-          <option value="">Any VRAM</option>{["8","12","16","24","48","48+"].map(v=><option key={v} value={v}>{v==="48+"?"48 GB+":"Up to "+v+" GB"}</option>)}
-        </select>
-        <select aria-label="Format" value={kind} onChange={e=>{setKind(e.target.value);setPage(0);}}>
-          <option value="">All formats</option><option value="gguf">GGUF</option><option value="safetensors">Safetensors</option>
-        </select>
-        <select aria-label="Category" value={category} onChange={e=>{setCategory(e.target.value);setPage(0);}}>
-          <option value="">All categories</option><option value="uncensored">Uncensored / Abliterated</option><option value="frontier">Frontier Base</option><option value="coding">Coding</option>
-        </select>
-      </div>}
-      <div className="sorts" role="group" aria-label="Sort">
-        {sortButton("total_bytes","Size")}{sortButton("verified_backup_count","Backups")}
+      <div className="filters" role="group" aria-label="Show">
+        {(Object.keys(views) as View[]).map(key => <button key={key} aria-pressed={view === key} className={key} aria-label={views[key].label}
+          aria-description={all ? format(all.filter(views[key].match).length) + " models" : undefined}
+          onClick={() => { setView(key); setPage(0); }}>{views[key].label}{all && <span>{format(all.filter(views[key].match).length)}</span>}</button>)}
       </div>
+      {publishers.length > 1 && <div className="publishers" role="group" aria-label="Publisher">
+        {publishers.map(([name, repo]) => <button key={name} aria-pressed={publisher === name} aria-label={name} title={name}
+          onClick={() => { setPublisher(publisher === name ? "" : name); setPage(0); }}><Publisher repo={repo}/></button>)}
+      </div>}
     </div>
-    {badSpace ? <p role="alert" className="empty">Enter a positive amount up to 9,007,199 GB.</p> :
-      invalid ? <p role="alert" className="empty">Use a publisher or model ID without spaces.</p> :
+    {invalid ? <p role="alert" className="empty">Use a publisher or model ID without spaces.</p> :
       loading ? <div className="empty" role="status">Loading models...</div> :
       !ordered ? <div className="empty" role="alert">Could not load the registry.
         <button className="secondary" onClick={() => setRetry(n => n+1)}>Try again</button></div> :
       !ordered.length ? <div className="empty" role="status">
-        {finding && !query ? <>No ready models fit this budget. Try more space or check the full registry.</> :
-        query || memory || kind || category || risk !== "all" ? <>No matching models<button className="secondary" onClick={clear}>Clear filters</button></>
+        {query || publisher || view !== "all" ? <>No matching models<button className="secondary" onClick={clear}>Clear filters</button></>
           : <>No models yet<p>Sealed revisions will appear here after import.</p></>}</div> :
       <div className="ledger">
         <table aria-label="Current model revisions">
           <thead className="sr-only"><tr>
-            <th scope="col" aria-sort={sort?.field === "total_bytes" ? sort.direction : undefined}>Model and size</th>
-            <th scope="col" aria-sort={sort?.field === "verified_backup_count" ? sort.direction : undefined}>Verified backups</th>
+            <th scope="col" aria-sort={sizeSort}>Model and size</th>
+            <th scope="col" aria-sort={copySort}>Verified copies</th>
           </tr></thead>
           <tbody>{ordered.slice(current * pageSize, (current + 1) * pageSize)
             .map(m => <Row siblings={groups.get(family(m.title))??1} key={m.id} model={m} open={() => select(m)}/>)}</tbody>
@@ -223,7 +172,6 @@ function Registry({ version, data, refresh, pending, select, finding, setFinding
 }
 
 export default function Home() {
-  const [finding, setFinding] = useState(false);
   const [panel, show] = useState<"guide" | "join" | "activity" | Model>();
   const [version, refresh] = useState(0);
   const [input, setInput] = useState("");
@@ -248,20 +196,23 @@ export default function Home() {
           {[4,10,17,24,30].map((x,i) => <circle key={x} cx={x} cy={i%2 ? 18 : 6} r="3.8" fill="currentColor"/>)}
         </svg>weight-index</a>
       <nav aria-label="Registry navigation">
-        <a href="#registry" aria-current={finding ? undefined : "page"} onClick={() => setFinding(false)}>Models</a>
-        <a href="/submit">Submit</a>
+        <a href="#registry" aria-current="page">Models</a>
         <button aria-label="Recent activity" onClick={() => show("activity")}>Activity</button>
-        <button className="help" onClick={() => show("guide")}>How it works</button>
+        <button onClick={() => show("guide")}>Docs</button>
       </nav>
       <div className="search"><Search size={16} aria-hidden="true"/><input ref={search} aria-label="Search models" aria-keyshortcuts="/"
         placeholder="Search or paste a Hugging Face link" maxLength={160} value={input} onChange={e => setInput(e.target.value)} />
         {input ? <button onClick={() => { setInput(""); search.current?.focus(); }} aria-label="Clear search"><X size={16}/></button>
           : <kbd aria-hidden="true">/</kbd>}
       </div>
-      <button className="primary" onClick={() => show("join")}>Contribute storage<ArrowRight size={16} aria-hidden="true"/></button>
+      <button className="node" aria-label="Your node" onClick={() => show("join")}>
+        <span className="node-mark"><HardDrive size={16} aria-hidden="true"/></span>
+        <span><strong>Your node</strong><small>Not set up</small></span>
+        <i aria-hidden="true"/>
+      </button>
     </div></header>
     <main className="wrap">
-      <Registry finding={finding} setFinding={setFinding} version={version} data={result?.data} input={input} setInput={setInput}
+      <Registry version={version} data={result?.data} input={input} setInput={setInput}
         pending={!result} refresh={()=>refresh(v=>v+1)} select={show}/>
       <footer>
         <Network data={result?.data}/>

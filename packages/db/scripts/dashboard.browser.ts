@@ -194,8 +194,9 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
         await text("4 models · 16.4 KB total");
         await button("Shared, Example/Shared").waitFor();
         assert.equal(await page.locator("tbody tr").count(),4);
-        assert.equal(await page.locator("tr").filter({hasText:"Shared"}).locator(".seeds").innerText(),"1");
-        assert.equal(await page.locator("tr").filter({hasText:"Restricted"}).locator(".seeds").innerText(),"0");
+        assert.equal(await page.locator("tr").filter({hasText:"Shared"}).locator(".seeds").innerText(),"1 seeder");
+        // Seeders only show for shareable models that have at least one.
+        assert.equal(await page.locator("tr").filter({hasText:"Restricted"}).locator(".seeds").count(),0);
         assert.equal(await page.locator(".segments .filled").count(),4);
         if (process.env.UI_CAPTURE === "1") await page.screenshot({path:join(web,".next/desktop.png")});
         const focused = async (name:string) => assert.ok(await button(name).evaluate(el => el === document.activeElement),name);
@@ -235,7 +236,8 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
         await button("Close").click();
         await search.focus();
         await page.keyboard.press("Tab");
-        await focused("All models");
+        await focused("Contribute storage");
+        await button("All models").focus();
         await page.keyboard.press("Tab");
         await focused("Critical");
         await page.keyboard.press("Tab");
@@ -377,7 +379,7 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
           assert.equal(bounds.length,10);
           assert.ok(bounds.every(Boolean));
           if (process.env.UI_CAPTURE === "1") await page.screenshot({path:join(web,`.next/mobile-${width}.png`),fullPage:true});
-          assert.equal(await page.locator("tr").filter({hasText:"Shared"}).locator(".seeds").innerText(),"0 seeders");
+          assert.equal(await page.locator("tr").filter({hasText:"Shared"}).locator(".seeds").count(),0);
           await button("How it works").click();
           await dialog.getByText("Which models need help?").waitFor();
           await dialog.getByRole("button",{name:"Contribute storage"}).click();
@@ -408,7 +410,8 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
         await pg.pool.query("UPDATE models SET redistribution_allowed=true WHERE hf_repo_id='Example/Shared'");
         await pg.pool.query("UPDATE models SET bt_v2_infohash=$1 WHERE hf_repo_id='Example/Shared'",[swarm]);
         await refresh.click();
-        await page.locator("tr").filter({hasText:"Shared"}).locator(".seeds").filter({hasText:"0 seeders"}).waitFor();
+        await page.locator("tr").filter({hasText:"Shared"}).locator(".download").waitFor();
+        assert.equal(await page.locator("tr").filter({hasText:"Shared"}).locator(".seeds").count(),0);
         assert.ok(await refresh.evaluate(el => el===document.activeElement));
         await row.click();
         await file.click();
@@ -449,8 +452,11 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
         assert.equal(first.length,10);
         await rows.last().focus();
         await page.keyboard.press("Tab");
-        assert.ok(await page.locator("tbody tr").last().locator(".family-link").evaluate(el=>el===document.activeElement));
-        await page.keyboard.press("Tab");
+        const familyLink=page.locator("tbody tr").last().locator(".family-link");
+        if(await familyLink.count()){
+          assert.ok(await familyLink.evaluate(el=>el===document.activeElement));
+          await page.keyboard.press("Tab");
+        }
         const downloadButton=page.locator("tbody tr").last().locator(".download");
         if(await downloadButton.count()){
           assert.ok(await downloadButton.evaluate(el=>el===document.activeElement));

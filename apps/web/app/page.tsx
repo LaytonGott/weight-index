@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type CSSProperties } from "react";
-import { ArrowRight, ChevronRight, RefreshCw, Search, X } from "lucide-react";
+import { ArrowRight, Download, RefreshCw, Search, X } from "lucide-react";
 import { family, bytes, stats, useCatalog, useRead, type Model, type Stats } from "./registry";
 import { Activity } from "./activity";
 import { CoverageRing, licenseName, risks } from "./model-ui";
@@ -38,22 +38,20 @@ function Row({ model: m, open, siblings }: { siblings:number, model: Model, open
     <td><div className="identity">
       <Publisher repo={m.repo}/>
       <div className="min-w-0"><button onClick={open} aria-label={m.title + ", " + m.repo}>{m.title}</button>
-        <span>{m.publisher} &middot; {m.format==="gguf"?"GGUF":m.format} {m.vram?" / ~"+m.vram+" GB VRAM":""} &middot; <code title={m.hf_commit_sha}>{m.hf_commit_sha.slice(0,8)}</code></span>
-        <a className="family-link" href={"/models/"+m.repo}>{siblings>1?siblings+" variants":"Model page"} &rarr;</a></div>
+        <span>{m.publisher} &middot; <span className="size-cell" title={m.total_bytes+" bytes"}>{bytes(m.total_bytes)}</span>
+          {m.format==="gguf"?" \u00b7 GGUF":""}{m.vram?" \u00b7 ~"+m.vram+" GB VRAM":""}
+          {m.eligible && !!m.seeders && <span className="seeds">{format(m.seeders ?? 0)} {m.seeders === 1 ? "seeder" : "seeders"}</span>}</span>
+        {siblings>1 && <a className="family-link" href={"/models/"+m.repo}>{siblings} variants &rarr;</a>}</div>
     </div></td>
-    <td className="size-cell" title={m.total_bytes+" bytes"}>{bytes(m.total_bytes)}</td>
-    <td className="license"><div>{licenseName(m.license_name)}</div>
-      {m.eligible?<button className="download" aria-label={"Download "+m.repo} onClick={open}>Download <span aria-hidden="true">&darr;</span></button>:<small>Verification only</small>}</td>
-    <td className="copies" title="Target of 3 verified backups">
-      <div className="progress">
-        <CoverageRing model={m}/>
-        <span className="count">{format(m.verified_backup_count)}<span className="target"> / 3</span>
-          <span className="mobile-only"> {m.verified_backup_count === 1 ? "backup" : "backups"}</span></span>
-        <span className={"status " + m.risk}>{risks[m.risk]}</span>
+    <td className="actions">
+      {m.eligible && <button className="download" aria-label={"Download "+m.repo} title={licenseName(m.license_name)+". Free to share."} onClick={open}>
+        <Download size={15} aria-hidden="true"/></button>}
+      <div className="copies" title={format(m.verified_backup_count)+" of 3 verified backups"}>
+        <CoverageRing model={m} size={38}/>
+        <span className="count" aria-hidden="true">{format(m.verified_backup_count)}</span>
+        <span className="status sr-only">{risks[m.risk]}</span>
       </div>
     </td>
-    <td className="seeds">{format(m.seeders ?? 0)}<span className="mobile-only"> {m.seeders === 1 ? "seeder" : "seeders"}</span>
-      <ChevronRight className="arrow" size={15} aria-hidden="true"/></td>
   </tr>;
 }
 
@@ -66,17 +64,21 @@ function totalSize(models: Model[]) {
   return bytes(sum.toString());
 }
 
-function Registry({ version, data, refresh, pending, select, finding, setFinding }: {
+// A pasted Hugging Face link becomes its repository ID.
+function term(input: string) {
+  const value = input.trim();
+  return /^https:\/\/(?:www\.)?huggingface\.co\/([\w.-]+\/[\w.-]+)\/?(?:[?#].*)?$/.exec(value)?.[1] ?? value;
+}
+
+function Registry({ version, data, refresh, pending, select, finding, setFinding, input, setInput }: {
   finding: boolean, setFinding: (on:boolean) => void, data?:Stats, pending:boolean, refresh:()=>void,
-  version: number, select: (model: Model) => void,
+  version: number, select: (model: Model) => void, input: string, setInput: (value: string) => void,
 }) {
-  const [input, setInput] = useState("");
   const [query, setQuery] = useState("");
   const [risk, setRisk] = useState<Filter>("all");
   const [page, setPage] = useState(0);
   const [sort, setSort] = useState<Sort>();
   const [retry, setRetry] = useState(0);
-  const search = useRef<HTMLInputElement>(null);
   const counts=data?.counts;
   const [preserve,setPreserve]=useState(false);
   const [memory,setMemory]=useState("");
@@ -91,28 +93,18 @@ function Registry({ version, data, refresh, pending, select, finding, setFinding
   function find() {
     clear(); setSort(undefined); setFinding(true);
   }
-  useEffect(() => {
-    function shortcut(event: KeyboardEvent) {
-      if (event.key !== "/" || event.ctrlKey || event.metaKey || event.altKey || event.isComposing ||
-          event.defaultPrevented || document.querySelector("dialog[open]") ||
-          (event.target instanceof Element && event.target.closest("input,textarea,[contenteditable]"))) return;
-      event.preventDefault();
-      search.current?.focus();
-    }
-    document.addEventListener("keydown", shortcut);
-    return () => document.removeEventListener("keydown", shortcut);
-  }, []);
-  const invalid = /[^a-zA-Z0-9._/-]/.test(input.trim());
+  const wanted = term(input);
+  const invalid = /[^a-zA-Z0-9._/-]/.test(wanted);
   useEffect(() => {
     if (invalid) return;
-    const timer = setTimeout(() => { setQuery(input.trim()); setPage(0); }, 250);
+    const timer = setTimeout(() => { setQuery(wanted); setPage(0); }, 250);
     return () => clearTimeout(timer);
-  }, [input, invalid]);
+  }, [wanted, invalid]);
   const params = new URLSearchParams({ limit: "100" });
   if (query) params.set("q", query);
   if (risk !== "all") params.set("risk", risk);
   const result = useCatalog("/api/models?" + params, retry + version);
-  const loading = !result || query !== input.trim();
+  const loading = !result || query !== wanted;
   const models = finding ? result?.data?.filter(m => m.bank_ready && m.files_missing_sha256 === 0 &&
     m.verified_backup_count < 3 && BigInt(m.total_bytes) <= limit)
 
@@ -153,63 +145,51 @@ function Registry({ version, data, refresh, pending, select, finding, setFinding
   }
   return <section className="registry" id="registry" tabIndex={-1} aria-label="Model registry">
     <div className="heading">
-      <div className="modes" role="group" aria-label="Browse models">
-        <button aria-pressed={!preserve} onClick={()=>mode(false)}>Find &amp; Run</button>
-        <button aria-pressed={preserve} onClick={()=>mode(true)}>Preserve Storage</button>
-      </div>
-      {!preserve ? <>
-        <h1>Find a model for your hardware.</h1>
-        <p>Sorted by Hugging Face downloads. Choose a GGUF file or pull a complete, checked revision.</p>
-        <div className="choices">
-          <label>VRAM<select aria-label="VRAM" value={memory} onChange={e=>{setMemory(e.target.value);setPage(0);}}>
-            <option value="">Any capacity</option>{["8","12","16","24","48","48+"].map(v=><option key={v} value={v}>{v==="48+"?"48 GB+":"Up to "+v+" GB"}</option>)}
-          </select></label>
-          <label>Format<select aria-label="Format" value={kind} onChange={e=>{setKind(e.target.value);setPage(0);}}>
-            <option value="">All formats</option><option value="gguf">GGUF</option><option value="safetensors">Safetensors</option>
-          </select></label>
-          <label>Category<select aria-label="Category" value={category} onChange={e=>{setCategory(e.target.value);setPage(0);}}>
-            <option value="">All categories</option><option value="uncensored">Uncensored / Abliterated</option><option value="frontier">Frontier Base</option><option value="coding">Coding</option>
-          </select></label>
+      <div className="title-row">
+        <h1>{preserve ? "Preserve storage" : "Models"}</h1>
+        <div className="modes" role="group" aria-label="Browse models">
+          <button aria-pressed={!preserve} onClick={()=>mode(false)}>Find &amp; Run</button>
+          <button aria-pressed={preserve} onClick={()=>mode(true)}>Preserve Storage</button>
         </div>
-        <p className="estimate">VRAM estimates use the smallest GGUF or full weights. Longer contexts need more memory. Size includes every file.</p>
-      </> : <>
-      <h1>Help keep open AI models available.</h1>
-      <p className="purpose">{pending ? <span role="status">Loading statistics...</span> :
-        !counts ? <span role="alert">Statistics unavailable. <button onClick={refresh}>Retry</button></span> :
-        <strong>{format(counts.critical)} {counts.critical===1?"model has":"models have"} no verified backups. </strong>}
-        Verify cold storage privately without joining a swarm or exposing your IP to peers. For eligible models, <code>weight-index pull</code> checks HTTPS mirrors and offers optional BitTorrent when available.</p>
-      <form className="finder" onSubmit={event=>{event.preventDefault();find();}}>
-        <div>I have <input aria-label="Free space" value={space} inputMode="decimal" maxLength={11}
-          aria-invalid={badSpace} onChange={e=>{setSpace(e.target.value); setPage(0);}}/>
-          <select aria-label="Storage unit" value={unit} onChange={e=>{setUnit(e.target.value); setPage(0);}}>
-            <option>TB</option><option>GB</option>
-          </select> available</div>
-        <button className="action">Find models to preserve <ArrowRight size={16}/></button>
-      </form>
-      <ol className="steps">
-        <li>Choose an endangered model that fits your drive.</li>
-        <li>Get the pinned files from a mirror or publisher.</li>
-        <li>Verify your local copy with weight-index.</li>
-      </ol></>}
-    </div>
-    <div className="board-title">
-      <h2 aria-live="polite">{finding ? badSpace || loading || !ordered || invalid ? "Matching models" :
-        format(ordered.length)+(ordered.length===1?" model fits":" models fit")+" "+space+" "+unit : "Model registry"}</h2>
-      {finding && <button className="secondary" onClick={()=>{clear();setFinding(false);}}>Show all models</button>}
-      <Sync data={data} loading={pending} refresh={refresh}/>
+      </div>
+      {preserve && <>
+        <p className="purpose">{pending ? <span role="status">Loading statistics...</span> :
+          !counts ? <span role="alert">Statistics unavailable. <button onClick={refresh}>Retry</button></span> :
+          <strong>{format(counts.critical)} {counts.critical===1?"model has":"models have"} no verified backups. </strong>}
+          Keep a checked copy on your drive. Verifying never joins a swarm.</p>
+        <form className="finder" onSubmit={event=>{event.preventDefault();find();}}>
+          <div>I have <input aria-label="Free space" value={space} inputMode="decimal" maxLength={11}
+            aria-invalid={badSpace} onChange={e=>{setSpace(e.target.value); setPage(0);}}/>
+            <select aria-label="Storage unit" value={unit} onChange={e=>{setUnit(e.target.value); setPage(0);}}>
+              <option>TB</option><option>GB</option>
+            </select> free</div>
+          <button className="action">Find models to preserve <ArrowRight size={16}/></button>
+          {finding && <span className="fit" aria-live="polite">{badSpace || loading || !ordered || invalid ? "" :
+            format(ordered.length)+(ordered.length===1?" model fits":" models fit")+" "+space+" "+unit}</span>}
+          {finding && <button type="button" className="secondary" onClick={()=>{clear();setFinding(false);}}>Show all models</button>}
+        </form></>}
     </div>
     <div className="tools">
-      <div className="search"><Search size={16} aria-hidden="true"/><input ref={search} aria-label="Search models" aria-keyshortcuts="/" placeholder="Search models or publishers"
-        maxLength={96} value={input} onChange={e => setInput(e.target.value)} />
-        {input ? <button onClick={() => { setInput(""); search.current?.focus(); }} aria-label="Clear search"><X size={16}/></button>
-          : <kbd aria-hidden="true">/</kbd>}
-      </div>
       {!finding && <div className="filters" role="group" aria-label="Backup status">
-        {(Object.keys(risks) as Filter[]).map(key => <button key={key} aria-pressed={risk === key}
+        {(Object.keys(risks) as Filter[]).map(key => <button key={key} aria-pressed={risk === key} className={key}
           aria-label={risks[key]} title={thresholds[key]}
           aria-description={(counts ? format(counts[key]) + ". " : "") + thresholds[key]}
           onClick={() => { setRisk(key); setPage(0); }}>{risks[key]}{counts && <span>{format(counts[key])}</span>}</button>)}
       </div>}
+      {!preserve && <div className="choices">
+        <select aria-label="VRAM" title="Estimates use the smallest GGUF or full weights. Longer contexts need more." value={memory} onChange={e=>{setMemory(e.target.value);setPage(0);}}>
+          <option value="">Any VRAM</option>{["8","12","16","24","48","48+"].map(v=><option key={v} value={v}>{v==="48+"?"48 GB+":"Up to "+v+" GB"}</option>)}
+        </select>
+        <select aria-label="Format" value={kind} onChange={e=>{setKind(e.target.value);setPage(0);}}>
+          <option value="">All formats</option><option value="gguf">GGUF</option><option value="safetensors">Safetensors</option>
+        </select>
+        <select aria-label="Category" value={category} onChange={e=>{setCategory(e.target.value);setPage(0);}}>
+          <option value="">All categories</option><option value="uncensored">Uncensored / Abliterated</option><option value="frontier">Frontier Base</option><option value="coding">Coding</option>
+        </select>
+      </div>}
+      <div className="sorts" role="group" aria-label="Sort">
+        {sortButton("total_bytes","Size")}{sortButton("verified_backup_count","Backups")}
+      </div>
     </div>
     {badSpace ? <p role="alert" className="empty">Enter a positive amount up to 9,007,199 GB.</p> :
       invalid ? <p role="alert" className="empty">Use a publisher or model ID without spaces.</p> :
@@ -222,13 +202,9 @@ function Registry({ version, data, refresh, pending, select, finding, setFinding
           : <>No models yet<p>Sealed revisions will appear here after import.</p></>}</div> :
       <div className="ledger">
         <table aria-label="Current model revisions">
-          <thead><tr>
-            <th scope="col">Model</th>
-            <th scope="col" aria-sort={sort?.field === "total_bytes" ? sort.direction : undefined}>{sortButton("total_bytes","Size")}</th>
-            <th scope="col">License</th>
-            <th scope="col" title="The target is 3 verified backups per model"
-              aria-sort={sort?.field === "verified_backup_count" ? sort.direction : undefined}>{sortButton("verified_backup_count","Backups")}</th>
-            <th scope="col">Seeders</th>
+          <thead className="sr-only"><tr>
+            <th scope="col" aria-sort={sort?.field === "total_bytes" ? sort.direction : undefined}>Model and size</th>
+            <th scope="col" aria-sort={sort?.field === "verified_backup_count" ? sort.direction : undefined}>Verified backups</th>
           </tr></thead>
           <tbody>{ordered.slice(current * pageSize, (current + 1) * pageSize)
             .map(m => <Row siblings={groups.get(family(m.title))??1} key={m.id} model={m} open={() => select(m)}/>)}</tbody>
@@ -242,6 +218,7 @@ function Registry({ version, data, refresh, pending, select, finding, setFinding
           </div>}
         </div>
       </div>}
+    <Sync data={data} loading={pending} refresh={refresh}/>
   </section>;
 }
 
@@ -249,7 +226,20 @@ export default function Home() {
   const [finding, setFinding] = useState(false);
   const [panel, show] = useState<"guide" | "join" | "activity" | Model>();
   const [version, refresh] = useState(0);
+  const [input, setInput] = useState("");
+  const search = useRef<HTMLInputElement>(null);
   const result = useRead("/api/stats", stats, version);
+  useEffect(() => {
+    function shortcut(event: KeyboardEvent) {
+      if (event.key !== "/" || event.ctrlKey || event.metaKey || event.altKey || event.isComposing ||
+          event.defaultPrevented || document.querySelector("dialog[open]") ||
+          (event.target instanceof Element && event.target.closest("input,textarea,[contenteditable]"))) return;
+      event.preventDefault();
+      search.current?.focus();
+    }
+    document.addEventListener("keydown", shortcut);
+    return () => document.removeEventListener("keydown", shortcut);
+  }, []);
   return <>
     <header className="top"><div className="wrap">
       <a href="/" className="brand">
@@ -258,24 +248,31 @@ export default function Home() {
           {[4,10,17,24,30].map((x,i) => <circle key={x} cx={x} cy={i%2 ? 18 : 6} r="3.8" fill="currentColor"/>)}
         </svg>weight-index</a>
       <nav aria-label="Registry navigation">
-        <a href="#registry" aria-current={finding ? undefined : "page"} onClick={() => setFinding(false)}>Registry</a>
-        <a href="/submit">Submit model</a>
-        <button onClick={() => show("activity")}>Recent activity</button>
+        <a href="#registry" aria-current={finding ? undefined : "page"} onClick={() => setFinding(false)}>Models</a>
+        <a href="/submit">Submit</a>
+        <button aria-label="Recent activity" onClick={() => show("activity")}>Activity</button>
+        <button className="help" onClick={() => show("guide")}>How it works</button>
       </nav>
-      <button className="help" onClick={() => show("guide")}>How it works</button>
+      <div className="search"><Search size={16} aria-hidden="true"/><input ref={search} aria-label="Search models" aria-keyshortcuts="/"
+        placeholder="Search or paste a Hugging Face link" maxLength={160} value={input} onChange={e => setInput(e.target.value)} />
+        {input ? <button onClick={() => { setInput(""); search.current?.focus(); }} aria-label="Clear search"><X size={16}/></button>
+          : <kbd aria-hidden="true">/</kbd>}
+      </div>
       <button className="primary" onClick={() => show("join")}>Contribute storage<ArrowRight size={16} aria-hidden="true"/></button>
     </div></header>
     <main className="wrap">
-      <Registry finding={finding} setFinding={setFinding} version={version} data={result?.data}
+      <Registry finding={finding} setFinding={setFinding} version={version} data={result?.data} input={input} setInput={setInput}
         pending={!result} refresh={()=>refresh(v=>v+1)} select={show}/>
       <footer>
         <Network data={result?.data}/>
-        <a href="/submit">Submit model</a> &middot; <a href="/catalog.jsonl" download>Download catalog (JSONL)</a> &middot; <a href="/agent-setup.txt">Agent setup guide</a>
-        <h2>How recovery works</h2>
-        <p><strong>After a takedown</strong> weight-index shows which pinned revisions community members recently verified on their drives. This ledger coordinates backups. It hosts no files. Private NAS owners can verify cold storage without sharing. For eligible models, volunteers can offer independently checked HTTPS mirrors or opt into BitTorrent. Downloads go directly to those sources. Recovery still depends on a reachable copy.</p>
-        <p><strong>Privacy</strong> Verification never joins a public BitTorrent swarm or exposes your IP to peers. Seeding is optional and can reveal your IP. Your public profile is off by default.</p>
-        <p><strong>Proof of backup</strong> The Rust CLI checks local files against their hashes. Each key must pass a random byte-range challenge for every nonempty file within 30 days. These samples cannot guarantee separate drives, permanent availability or recovery.</p>
-        <button onClick={() => show("guide")}>About verification</button></footer>
+        <p className="links"><a href="/submit">Submit model</a> &middot; <a href="/catalog.jsonl" download>Download catalog (JSONL)</a> &middot; <a href="/agent-setup.txt">Agent setup guide</a> &middot; <button onClick={() => show("guide")}>About verification</button></p>
+        <details>
+          <summary>How recovery works</summary>
+          <p><strong>After a takedown</strong> weight-index shows which pinned revisions community members recently verified on their drives. This ledger coordinates backups. It hosts no files. Private NAS owners can verify cold storage without sharing. For eligible models, volunteers can offer independently checked HTTPS mirrors or opt into BitTorrent. Downloads go directly to those sources. Recovery still depends on a reachable copy.</p>
+          <p><strong>Privacy</strong> Verification never joins a public BitTorrent swarm or exposes your IP to peers. Seeding is optional and can reveal your IP. Your public profile is off by default.</p>
+          <p><strong>Proof of backup</strong> The Rust CLI checks local files against their hashes. Each key must pass a random byte-range challenge for every nonempty file within 30 days. These samples cannot guarantee separate drives, permanent availability or recovery.</p>
+        </details>
+      </footer>
     </main>
     {panel && <Modal close={() => show(undefined)}>
       {panel === "activity" ? <Activity/> : typeof panel === "string" ? <Guide join={panel === "join"}/> : <Details pin={panel}/>}

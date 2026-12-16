@@ -1,10 +1,11 @@
 "use client";
 
 import {useParams} from "next/navigation";
-import {useEffect,useState} from "react";
+import {useEffect,useState,type CSSProperties} from "react";
 import {allFiles,bytes,family,useCatalog,type Model} from "../../../registry";
 import {CopyValue,Details} from "../../../panels";
-import {Publisher} from "../../../marks";
+import {Publisher,tint} from "../../../marks";
+import {licenseName} from "../../../model-ui";
 
 type Files=Awaited<ReturnType<typeof allFiles>>;
 const quants=["Q4_K_M","Q6_K","Q8_0","BF16"] as const;
@@ -60,8 +61,18 @@ export default function ModelPage(){
   return <main className="discovery">
     <a href="/">&larr; Model registry</a>
     {!catalog?<p role="status">Loading model family...</p>:!catalog.data?<p>Registry unavailable. Refresh to retry.</p>:!pin?<p>Repository not indexed. <a href="/submit">Submit it for indexing</a></p>:<>
-      <h1><Publisher repo={pin.repo}/>{pin.repo}</h1>
-      <p>{pin.format.toUpperCase()} &middot; {pin.variant} &middot; {bytes(pin.total_bytes)} across {pin.file_count} files &middot; {pin.eligible?"Pull eligible":"Verification only"}</p>
+      <header className="hero" style={{"--tint":tint(pin.repo)} as CSSProperties}>
+        <div className="aura" aria-hidden="true"/>
+        <div className="orb"><Publisher repo={pin.repo}/></div>
+        <h1>{pin.title}</h1>
+        <p className="pills"><span>{pin.publisher}</span><span>{bytes(pin.total_bytes)}</span>
+          <span className={pin.eligible?"shareable":undefined}>{licenseName(pin.license_name)}{pin.eligible?" · pull eligible":""}</span>
+          <span>{pin.format==="gguf"?"GGUF":"Safetensors"} &middot; {pin.file_count} files</span></p>
+        <div className="spots" role="img" aria-label={pin.verified_backup_count+" of 3 verified copies"}>
+          {[0,1,2].map(i=><span key={i} className={pin.verified_backup_count>i?"held":undefined}/>)}
+        </div>
+        <p className={"held "+pin.risk}><strong>{pin.verified_backup_count} of 3</strong> verified copies</p>
+      </header>
       {related.length>1&&<section><h2>Model family</h2>
         {related.map(m=><a className="variant" key={m.id} href={"/models/"+m.repo} aria-current={m.id===pin.id?"page":undefined}>
           <span>{m.repo}</span><span>{m.variant} &middot; {m.format}</span>

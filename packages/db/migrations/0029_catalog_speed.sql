@@ -1,0 +1,1 @@
+CREATE INDEX "verification_challenges_passed_idx" ON "verification_challenges" USING btree ("file_id","responded_at") WHERE "verification_challenges"."status" = 'passed';

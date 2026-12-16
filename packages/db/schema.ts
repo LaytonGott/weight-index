@@ -434,6 +434,9 @@ export const verificationChallenges = pgTable(
     index("verification_challenges_recent_idx").on(t.issuedAt.desc()).where(sql`${t.issuedAt} IS NOT NULL`),
     index("verification_challenges_latest_idx").on(t.nodeId, t.fileId, t.issuedAt.desc()).where(sql`${t.issuedAt} IS NOT NULL`),
     index("verification_challenges_node_file_idx").on(t.nodeId, t.fileId),
+    // Bank readiness asks per file whether a pass landed in the last 30 days.
+    // Without this the catalog scans every challenge once per file.
+    index("verification_challenges_passed_idx").on(t.fileId, t.respondedAt).where(sql`${t.status} = 'passed'`),
     // At most one open challenge per node and file.
     uniqueIndex("verification_challenges_one_open_uq")
       .on(t.nodeId, t.fileId)

@@ -27,7 +27,10 @@ const invalid = () => failure(400, "invalid_query");
 const current = sql`
   FROM models m JOIN model_snapshots s ON s.model_id=m.id
     AND s.hf_commit_sha=m.current_hf_commit_sha AND s.sealed_at IS NOT NULL`;
+// Compute backup counts once per statement. Joined directly, the planner can
+// rerun the whole view for every catalog row (about 6 s per page in production).
 const catalog = sql`
+  WITH vbc AS MATERIALIZED (SELECT snapshot_id,verified_backup_count,bank_ready FROM verified_backup_counts)
   SELECT m.id,m.kv_bytes,m.max_context,m.format,m.variant_type,m.downloads,m.vram_gb_estimate,m.hf_repo_id,m.display_name,m.publisher,m.origin_country,
     m.license_type,m.license_name,s.id AS snapshot_id,s.hf_commit_sha,s.sealed_at,
     s.license_type AS snapshot_license,coalesce(s.license_name,case when not m.redistribution_allowed then m.license_name end) AS snapshot_name,s.origin_country AS snapshot_country,
@@ -40,7 +43,7 @@ const catalog = sql`
     ARRAY(SELECT DISTINCT a.mirror_url FROM active_mirrors a WHERE a.snapshot_id=s.id ORDER BY a.mirror_url LIMIT 8) AS mirrors
   ${current}
   LEFT JOIN live_seeders live ON live.snapshot_id=s.id
-  JOIN verified_backup_counts v ON v.snapshot_id=s.id
+  JOIN vbc v ON v.snapshot_id=s.id
   JOIN LATERAL (
     SELECT count(*)::int AS files,sum(mf.size_bytes) AS bytes,
       count(*) FILTER (WHERE coalesce(mf.sha256,c.sha256) IS NULL)::int AS missing

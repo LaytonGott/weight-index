@@ -42,13 +42,13 @@ button:hover:enabled, a:hover { color:var(--ink); }
 button, a, input, select { border-radius:99px; }
 h2, h3, strong { font-weight:600; }
 /* Tabular figures also widen Inter's hyphens, so keep them to number cells. */
-.size-cell, .count, .seeds, .network, .sync, .summary, .filters span { font-variant-numeric:tabular-nums; }
+.size-cell, .count, .seeds, .network, .summary, .filters span { font-variant-numeric:tabular-nums; }
 code, kbd, .mono, .paging span {
   font-family:var(--mono),monospace;
   font-variant-numeric:tabular-nums;
 }
 .wrap { width:min(1080px,100% - 48px); margin:auto; }
-.top .wrap, nav, .tools, .sync, .filters, .search, .summary, .paging {
+.top .wrap, nav, .tools, .filters, .search, .summary, .paging {
   display:flex;
   align-items:center;
   gap:24px;
@@ -149,11 +149,19 @@ tbody tr:hover td:first-child, tbody tr:focus-within td:first-child {
 .healthy { color:var(--healthy); }
 .registry { scroll-margin-top:20px; }
 .registry:focus { outline:none; }
-.summary { min-height:44px; padding:4px; justify-content:space-between; font-size:12.5px; color:var(--ink-3); }
+.registry-title, .model-pages { display:flex; align-items:center; gap:4px; }
+.registry-title button, .model-pages button {
+  display:grid; place-items:center; width:34px; height:34px; color:var(--ink-2);
+}
+.registry-title button { color:var(--ink-3); }
+.registry-title button:hover, .model-pages button:hover:enabled { background:var(--surface); color:var(--blue); }
+.model-pages button:disabled { opacity:.4; }
+.model-pages { white-space:nowrap; color:var(--ink-2); }
+.summary { padding:4px 2px 4px 14px; justify-content:space-between; gap:8px; flex-wrap:wrap; font-size:12.5px; color:var(--ink-3); }
 .paging { gap:8px; font-size:12px; color:var(--ink-3); }
 .paging button { height:34px; padding:0 14px; border-radius:99px; background:#fff; box-shadow:inset 0 0 0 1px var(--line); }
 .paging button:disabled { color:var(--ink-3); background:#ffffff80; }
-.paging button, footer button, .empty button, [role=alert] button {
+.paging button, .empty a, .empty button, [role=alert] button {
   font:500 13px/1.5 var(--sans),sans-serif;
   color:var(--blue);
 }
@@ -173,20 +181,13 @@ tbody tr:hover td:first-child, tbody tr:focus-within td:first-child {
 .stops button[aria-pressed=true] { color:var(--blue); font-weight:600; }
 .storage [role=alert] { color:var(--critical); font-size:13px; }
 .matches .heading { margin-bottom:4px; flex-wrap:wrap; }
-.sync { justify-content:flex-end; gap:4px; color:var(--ink-3); font-size:12px; white-space:nowrap; }
-.sync button { display:grid; place-items:center; height:32px; width:32px; border-radius:50%; }
-.sync button:hover { background:#fff; }
-
-/* Footer: totals, links, the details folded away */
-footer { margin-top:28px; color:var(--ink-2); font-size:13px; }
-.network ul { display:flex; flex-wrap:wrap; gap:8px; color:var(--ink-2); margin-bottom:12px; }
-.network li { padding:6px 13px; border-radius:99px; background:#ffffffa6; }
-.network strong { font-weight:600; color:var(--ink); }
-footer a { color:var(--blue); font-weight:500; }
-footer details { margin-top:10px; }
-footer summary { cursor:pointer; font-weight:500; color:var(--ink-2); width:max-content; }
-footer details p { max-width:86ch; margin:10px 0; line-height:1.6; }
-h2, h3, strong { font-weight:600; }
+.activity-tools { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:4px 10px; margin:16px 0 6px; }
+.activity-tools .help { font-size:13px; }
+.network { display:contents; }
+.network ul { width:100%; display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; color:var(--ink-2); font-size:13px; }
+.network strong { display:block; color:var(--ink); font-size:18px; }
+.network time { color:var(--ink-3); font-size:12px; }
+.guide-links { display:flex; flex-wrap:wrap; gap:8px 18px; margin-top:16px; color:var(--blue); font-size:13px; font-weight:500; }
 .copy-value code { white-space:pre-wrap; overflow-wrap:anywhere; }
 dialog:has(.model-title) { width:min(690px,100% - 16px); }
 
@@ -305,7 +306,8 @@ dialog code { font-size:12px; line-height:1.65; white-space:pre-wrap; user-selec
   .identity a.open { font-size:14px; }
   .identity > div > span { font-size:11.5px; }
   tbody td:first-child { padding-left:10px; padding-right:0; }
-  .summary { padding:10px 0; flex-wrap:wrap; gap:8px; }
+  .summary { padding:2px 0 2px 6px; font-size:12px; }
+  .model-pages { gap:0; }
   dialog { width:min(580px,100% - 16px); border-radius:24px; }
   .panel-body { padding:26px 18px; }
   .dismiss { right:10px; top:10px; }
@@ -320,6 +322,8 @@ dialog code { font-size:12px; line-height:1.65; white-space:pre-wrap; user-selec
   dialog .paging { gap:8px; flex-wrap:wrap; }
 }
 @media(max-width:420px) {
+  .network ul { font-size:12px; }
+  .network strong { font-size:16px; }
   .brand { font-size:15px; }
   .node { height:36px; padding-right:10px; }
   .node strong { font-size:12px; }
@@ -333,6 +337,9 @@ dialog code { font-size:12px; line-height:1.65; white-space:pre-wrap; user-selec
   .filters button { gap:4px; padding:0 9px; font-size:11.5px; }
 }
 @media(max-width:375px) {
+  .registry-title { gap:0; }
+  .registry-title h1 { font-size:17px; }
+  .summary { font-size:11.5px; padding-left:2px; gap:4px; }
   .node-mark { width:24px; height:24px; }
   .brand svg { width:25px; height:25px; }
   .brand { font-size:14px; }
@@ -341,7 +348,7 @@ dialog code { font-size:12px; line-height:1.65; white-space:pre-wrap; user-selec
   .tools { gap:9px; }
   .actions { width:84px; }
   th { font-size:10.5px; }
-  .order { padding-left:9px; font-size:11px; }
+  .order { padding:0 23px 0 8px; background-position:right 8px center; font-size:11px; }
   .amount { padding-inline:10px; }
   nav a, nav button { padding:6px 6px; font-size:12px; }
   tbody td { padding:0 8px; }

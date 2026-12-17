@@ -110,8 +110,14 @@ export function Guide({ join, space }: { join: boolean, space?: number }) {
       <h3>What counts as a backup?</h3>
       <p>The command line tool checks every file against its SHA-256. A key counts once it passes a random spot check on every nonempty file within 30 days.</p>
       <p>Backed up means at least one verified copy. Verified storage counts the revision size once per verified key. Keys may share a disk, and samples cannot prove every byte is intact.</p>
-      <h3>Can I get files here?</h3>
-      <p>The registry hosts no model files. For eligible revisions, verified contributors can report seeding through an external client. Each report lasts one hour and does not guarantee availability.</p>
+      <h3>How recovery works</h3>
+      <p>The registry hosts no files. If the original disappears, recovery needs a reachable mirror or seeder. Eligible revisions can list checked mirrors and hourly seeding reports.</p>
+      <p>Verification keeps your files private. Profiles are off by default. Optional BitTorrent seeding can expose your IP to peers.</p>
+      <div className="guide-links">
+        <a href="/submit">Submit model</a>
+        <a href="/catalog.jsonl" download>Download catalog (JSONL)</a>
+        <a href="/agent-setup.txt">Agent setup guide</a>
+      </div>
       <button className="action" onClick={() => switchGuide(true)}>Contribute storage<ArrowRight size={16}/></button>
     </>}
   </>;

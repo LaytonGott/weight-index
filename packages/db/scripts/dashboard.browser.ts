@@ -199,9 +199,8 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
         await button("Try again").click();
         await model("Shared, Example/Shared").waitFor();
         await page.getByRole("button",{name:/Refresh registry/}).click();
-        await text("4 verified backups");
-        assert.deepEqual(await page.locator(".network li").allTextContents(),
-          ["4 verified backups","16.4 KB verified storage","1 active seeder"]);
+        await model("Shared, Example/Shared").waitFor();
+        assert.equal(await page.locator("main footer, main .network, main .registry-links").count(),0);
         assert.deepEqual((await page.locator("tbody .status").allTextContents()).sort(),
           ["At risk","Critical","Critical","Healthy"]);
         // All, Needs copies (fewer than 3 verified), Shareable (MIT and Apache fixtures).
@@ -227,14 +226,20 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
         await button("Clear search").click();
         assert.ok(await search.evaluate(el => el === document.activeElement));
         await button("Recent activity").click();
+        await text("4 verified backups");
+        assert.deepEqual(await dialog.locator(".network li").allTextContents(),
+          ["4 verified backups","16.4 KB verified storage","1 active seeder"]);
+        await dialog.getByText(/Last sync/).waitFor();
         await page.keyboard.press("/");
         await focused("Close");
         assert.equal(await search.inputValue(),"");
         const handle = "Contributor " + contributor.profile_id.slice(0,13);
         await button(handle).waitFor();
-        assert.equal(await dialog.locator("li").count(),1);
+        await capture("activity-totals");
+        assert.equal(await dialog.locator("li.event").count(),1);
         assert.doesNotMatch(await dialog.innerText(),/Restricted|nonce|node_id|ed25519/);
         await button(handle).click();
+        assert.equal(await dialog.locator(".network").count(),0);
         await text(contributor.profile_id);
         await dialog.getByText("Example/Shared",{exact:true}).waitFor();
         const pendingRefresh=await pg.pool.connect();
@@ -423,6 +428,7 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
         await text("Use a publisher or model ID without spaces.");
         await search.fill("notfound");
         await page.getByText("No matching models").waitFor();
+        assert.equal(await model("Submit model").getAttribute("href"),"/submit");
         await button("Clear filters").click();
         await search.fill("restricted");
         await model("Restricted, Example/Restricted").waitFor();
@@ -434,7 +440,7 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
           await page.setViewportSize({width,height:800});
           const fits = () => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
           assert.ok(await fits());
-          const bounds = await page.locator("tbody tr, .network, .sync, .search, .filters, .heading, .tools").evaluateAll(items =>
+          const bounds = await page.locator("tbody tr, .summary, .registry-title, .search, .filters, .heading, .tools").evaluateAll(items =>
             items.map(el => el.getBoundingClientRect().right <= innerWidth && el.scrollWidth <= el.clientWidth));
           assert.equal(bounds.length,10);
           assert.ok(bounds.every(Boolean));
@@ -442,9 +448,18 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
           assert.equal(await page.locator("tr").filter({hasText:"Shared"}).locator(".seeds").count(),0);
           await button("Docs").click();
           await dialog.getByText("Which models need help?").waitFor();
+          await dialog.getByText("How recovery works").waitFor();
+          assert.deepEqual(await dialog.locator(".guide-links a").evaluateAll(links => links.map(link => link.getAttribute("href"))),
+            ["/submit","/catalog.jsonl","/agent-setup.txt"]);
           await dialog.getByRole("button",{name:"Contribute storage"}).click();
           await dialog.getByLabel(/Available space/).waitFor();
           await capture("setup-"+width);
+          await button("Close").click();
+          await button("Recent activity").click();
+          await dialog.getByText(/Last sync/).waitFor();
+          await dialog.getByText("No public proofs to show.").waitFor();
+          assert.ok(await dialog.locator(".activity-tools").evaluate(el => el.scrollWidth <= el.clientWidth));
+          await capture("activity-"+width);
           await button("Close").click();
           await contribute.click();
           await model("Shared, Example/Shared").waitFor();
@@ -500,7 +515,9 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
         await page.getByText("Manifest unavailable.").waitFor();
         await button("Close").click();
         await list();
+        await button("Recent activity").click();
         await text("3 verified backups");
+        await button("Close").click();
         await details("Example/Shared");
         await dialog.getByText("Revision details").click();
         await text("c".repeat(40));
@@ -519,6 +536,8 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
         }
         await page.getByRole("button",{name:/Refresh registry/}).click();
         await button("Next").waitFor();
+        assert.ok(await button("Previous").isDisabled());
+        assert.equal(await page.locator(".model-pages span[aria-live]").textContent(),"Page 1 of 2");
         const rows = page.locator("tbody tr .identity a.open");
         const first = await rows.allTextContents();
         assert.equal(first.length,10);
@@ -529,6 +548,8 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
         await page.keyboard.press("Enter");
         await page.locator("tbody tr").first().waitFor();
         assert.equal(await rows.count(),1);
+        assert.ok(await button("Next").isDisabled());
+        assert.equal(await page.locator(".model-pages span[aria-live]").textContent(),"Page 2 of 2");
         assert.ok(await page.locator("#registry").evaluate(el => el===document.activeElement));
         assert.equal(new Set([...first,...await rows.allTextContents()]).size,11);
         await button("Previous").click();
@@ -597,8 +618,12 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
           if (process.env.UI_CAPTURE === "1" && [320,390,768,1440].includes(width)) {
             await page.evaluate(() => window.scrollTo(0,0));
             await page.screenshot({path:join(web,`.next/registry-${width}.png`)});
+            await page.evaluate(() => window.scrollTo(0,document.body.scrollHeight));
+            await capture("list-end-"+width);
           }
-          assert.deepEqual(await page.locator(".top .wrap, .heading, .network, .sync, .filters, .search, .tools, tbody tr, .identity").evaluateAll(
+          assert.ok(await page.locator(".summary").evaluate(el => el.getBoundingClientRect().height < 50),`One row at ${width}px`);
+          assert.ok(await page.locator(".heading").evaluate(el => el.getBoundingClientRect().height < 50),`Sort beside title at ${width}px`);
+          assert.deepEqual(await page.locator(".top .wrap, .heading, .registry-title, .summary, .model-pages, .filters, .search, .tools, tbody tr, .identity").evaluateAll(
             els => els.filter(el => el.scrollWidth > el.clientWidth || el.getBoundingClientRect().right > innerWidth)
               .map(el => el.className)),[],`Overflow at ${width}px`);
         }

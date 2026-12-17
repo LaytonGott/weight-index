@@ -1,4 +1,5 @@
 import { useState, type CSSProperties } from "react";
+import { ChevronLeft, ChevronRight } from "lucide-react";
 import { Publisher, tint } from "./marks";
 import { CoverageRing, licenseName, risks } from "./model-ui";
 import { bytes, type Model } from "./registry";
@@ -56,10 +57,14 @@ export function ModelList({ models, sizeSort, copySort, fragment = "" }: {
     </table>
     <div className="summary">
       <span>{format(models.length)} {models.length === 1 ? "model" : "models"} &middot; {format(backedUp)} backed up</span>
-      {lastPage > 0 && <div className="paging">
-        <span aria-live="polite">Page {current + 1} of {lastPage + 1}</span>
-        <button disabled={!current} onClick={() => go(current - 1)}>Previous</button>
-        <button disabled={current === lastPage} onClick={() => go(current + 1)}>Next</button>
+      {lastPage > 0 && <div className="model-pages" role="group" aria-label="Model pages">
+        <button aria-label="Previous" title="Previous page" disabled={!current} onClick={() => go(current - 1)}>
+          <ChevronLeft size={17} aria-hidden="true"/>
+        </button>
+        <span aria-live="polite" aria-atomic="true"><span className="sr-only">Page </span>{current + 1} of {lastPage + 1}</span>
+        <button aria-label="Next" title="Next page" disabled={current === lastPage} onClick={() => go(current + 1)}>
+          <ChevronRight size={17} aria-hidden="true"/>
+        </button>
       </div>}
     </div>
   </div>;

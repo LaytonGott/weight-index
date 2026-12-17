@@ -166,7 +166,7 @@ export function checkRepo(files:Map<string,string>,previous?:Map<string,string>)
   installContent(workspace,files.get(workspace)!);
   checkWorkflow(files.get(workflow)!);
   const releaseSource=files.get(release);
-  if(!releaseSource || createHash("sha256").update(releaseSource).digest("hex")!=="88100951f908936777e10d6a4f52d06a9469ef41d47b5bdace6e922d3bff63f6")
+  if(!releaseSource || createHash("sha256").update(releaseSource).digest("hex")!=="f980a361f05d4aaf450a2567a8d58fd1a35fc49ec5923df0f3ab5f7436623359")
     throw Error("Release workflow requires independent review");
   for(const [path,content] of files) {
     checkPath(path);

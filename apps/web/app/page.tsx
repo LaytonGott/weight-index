@@ -1,12 +1,13 @@
 "use client";
 
 import { useEffect, useRef, useState, type CSSProperties } from "react";
-import { HardDrive, RefreshCw, Search, Share, X } from "lucide-react";
+import { RefreshCw, Share } from "lucide-react";
 import { family, bytes, stats, useCatalog, useRead, type Model, type Stats } from "./registry";
 import { Activity } from "./activity";
 import { CoverageRing, risks } from "./model-ui";
 import { hasMark, Publisher, tint } from "./marks";
 import { Details, Guide, Modal } from "./panels";
+import { TopBar } from "./top-bar";
 
 const views = {
   all: { label: "All", match: () => true },
@@ -177,6 +178,11 @@ export default function Home() {
   const [input, setInput] = useState("");
   const search = useRef<HTMLInputElement>(null);
   const result = useRead("/api/stats", stats, version);
+  // A search started on a model page arrives as ?q=.
+  useEffect(() => {
+    const q = new URLSearchParams(location.search).get("q");
+    if (q) setInput(q.slice(0, 160));
+  }, []);
   useEffect(() => {
     function shortcut(event: KeyboardEvent) {
       if (event.key !== "/" || event.ctrlKey || event.metaKey || event.altKey || event.isComposing ||
@@ -189,28 +195,7 @@ export default function Home() {
     return () => document.removeEventListener("keydown", shortcut);
   }, []);
   return <>
-    <header className="top"><div className="wrap">
-      <a href="/" className="brand">
-        <svg width="34" height="24" viewBox="0 0 34 24" aria-hidden="true">
-          <path d="M4 6 10 18 17 6 24 18 30 6" fill="none" stroke="currentColor" strokeWidth="3"/>
-          {[4,10,17,24,30].map((x,i) => <circle key={x} cx={x} cy={i%2 ? 18 : 6} r="3.8" fill="currentColor"/>)}
-        </svg>weight-index</a>
-      <nav aria-label="Registry navigation">
-        <a href="#registry" aria-current="page">Models</a>
-        <button aria-label="Recent activity" onClick={() => show("activity")}>Activity</button>
-        <button onClick={() => show("guide")}>Docs</button>
-      </nav>
-      <div className="search"><Search size={16} aria-hidden="true"/><input ref={search} aria-label="Search models" aria-keyshortcuts="/"
-        placeholder="Search or paste a Hugging Face link" maxLength={160} value={input} onChange={e => setInput(e.target.value)} />
-        {input ? <button onClick={() => { setInput(""); search.current?.focus(); }} aria-label="Clear search"><X size={16}/></button>
-          : <kbd aria-hidden="true">/</kbd>}
-      </div>
-      <button className="node" aria-label="Your node" onClick={() => show("join")}>
-        <span className="node-mark"><HardDrive size={16} aria-hidden="true"/></span>
-        <span><strong>Your node</strong><small>Not set up</small></span>
-        <i aria-hidden="true"/>
-      </button>
-    </div></header>
+    <TopBar input={input} setInput={setInput} search={search} show={show}/>
     <main className="wrap">
       <Registry version={version} data={result?.data} input={input} setInput={setInput}
         pending={!result} refresh={()=>refresh(v=>v+1)} select={show}/>

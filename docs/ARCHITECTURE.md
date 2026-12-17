@@ -399,7 +399,7 @@ Check the database deadline against the local clock before reading a sample. Sen
 
 The organization sync targets 345 pinned releases across publishers, GGUF quantizers and community builds. Existing sealed pins stay intact. When metadata lacks a declaration, consult the pinned README frontmatter. A separate DeepSeek model agreement never inherits a code license. Missing private license labels may be supplemented at model level without enabling retrieval.
 
-GET /catalog.jsonl returns one public current revision per line, ordered by repository, with decimal sizes, SHA-256 or null per file, commit, snapshot ID, license and aggregate proof count. CDN lifetime is ten minutes. No node identities or mutable retrieval links are exported. GET /agent-setup.txt provides setup instructions. The v0.2.0 release builds five targets in read-only jobs. Only publishing receives contents write access. Review workflow changes independently and update the release policy digest. Linux uses musl, Windows links the static CRT, and macOS uses system libraries.
+GET /catalog.jsonl returns one public current revision per line, ordered by repository, with decimal sizes, SHA-256 or null per file, commit, snapshot ID, license and aggregate proof count. CDN lifetime is ten minutes. No node identities or mutable retrieval links are exported. GET /agent-setup.txt provides setup instructions. The v0.3.0 release builds five targets in read-only jobs. Only publishing receives contents write access. Review workflow changes independently and update the release policy digest. Linux uses musl, Windows links the static CRT, and macOS uses system libraries.
 
 Model discovery and downloads
 

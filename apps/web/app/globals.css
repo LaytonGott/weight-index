@@ -379,3 +379,17 @@ dialog a.download { display:block; font-size:14px; margin:10px 0; overflow-wrap:
 .submit form { margin:28px 0 18px; }
 .submit label { font-weight:500; font-size:13px; color:var(--ink-2); }
 .submit input { display:block; width:100%; margin:8px 0 16px; border:0; border-radius:99px; padding:13px 18px; font-size:16px; background:#fff; box-shadow:inset 0 0 0 1px var(--line),0 1px 2px #1a2a5a0d; }
+
+/* Show all files: one clean row per file. */
+.file-list { margin-top:18px; border-top:1px solid var(--line); }
+.file-list li { display:grid; grid-template-columns:minmax(0,1fr) auto 34px 34px; align-items:center; gap:10px; min-height:46px; border-bottom:1px solid var(--line); }
+.file-list bdi { font:13px var(--mono),monospace; color:var(--ink); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.file-list span { font-size:13px; color:var(--ink-3); font-variant-numeric:tabular-nums; }
+.file-list em { grid-column:span 2; font-style:normal; font-size:12px; color:var(--ink-3); text-align:right; }
+.file-list .icon { display:grid; place-items:center; width:34px; height:34px; border-radius:50%; color:var(--ink-2); }
+.file-list .icon:hover { background:#e7ebf3; color:var(--ink); }
+.file-pages { display:flex; align-items:center; gap:8px; margin-top:16px; font-size:13px; color:var(--ink-3); }
+.file-pages span { margin-right:auto; font-variant-numeric:tabular-nums; }
+.file-pages button { height:34px; padding:0 14px; border-radius:99px; background:#f3f5fa; color:var(--ink); font-weight:500; }
+.file-pages button:hover:enabled { background:#e7ebf3; }
+.file-pages button:disabled { opacity:.4; cursor:default; }

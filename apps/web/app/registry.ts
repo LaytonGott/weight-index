@@ -103,6 +103,25 @@ async function readCatalog(path: string, schema: typeof catalog, signal: AbortSi
   return models;
 }
 
+export type ManifestFile = z.output<typeof manifest>["files"][number];
+
+// Every file of one pinned revision, sorted by path. Fails closed on a page from another revision or a bad cursor.
+export async function readManifest(pin: { id: string, repo: string, hf_commit_sha: string }, signal: AbortSignal) {
+  const files: ManifestFile[] = [];
+  let cursor: string | null = null;
+  do {
+    const page: z.output<typeof manifest> = await read("/api/manifest?snapshot_id=" + pin.id + "&limit=100" +
+      (cursor ? "&cursor=" + cursor : ""), manifest, signal);
+    if (page.snapshot_id !== pin.id || page.hf_repo_id !== pin.repo || page.hf_commit_sha !== pin.hf_commit_sha ||
+      (page.next_cursor && (!page.files.length || (cursor && page.next_cursor <= cursor))) || files.length > 20000) {
+      throw new Error("Invalid manifest");
+    }
+    files.push(...page.files);
+    cursor = page.next_cursor;
+  } while (cursor);
+  return files.sort((a, b) => a.path.localeCompare(b.path, "en", { numeric: true }));
+}
+
 export function useCatalog(path: string, version: number) {
   return useRequest(path, catalog, version, false, readCatalog);
 }

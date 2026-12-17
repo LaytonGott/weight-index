@@ -89,19 +89,20 @@ BEGIN
         moment - interval '10 minutes' * (1 << least(consecutive_failures - 1, 6)))
   THEN RETURN '{"error":"rate_limited"}'; END IF;
 
-  -- A withdrawal lets the key prove a new copy, but it must not reset the
-  -- renewal cooldown. Otherwise one key could withdraw and prove again every
-  -- few minutes and use up the file's finite draws. After any withdrawal, a
-  -- key gets at most three draws per file per week.
-  IF since > '-infinity' AND (SELECT count(*) FROM verification_challenges
-      WHERE node_id = owner_id AND file_id = target AND issued_at > moment - interval '168 hours') >= 3
-  THEN RETURN '{"error":"rate_limited"}'; END IF;
-
   -- Only a still-valid latest pass can be reused when resuming a partial run.
   IF (SELECT status = 'passed' AND responded_at > moment - interval '168 hours' AND issued_at > since
       FROM verification_challenges WHERE node_id = owner_id AND file_id = target
         AND issued_at IS NOT NULL ORDER BY issued_at DESC, (status='passed') ASC LIMIT 1)
   THEN RETURN '{"error":"recent_pass"}'; END IF;
+
+  -- A withdrawal lets the key prove a new copy, but it must not reset the
+  -- renewal cooldown. Otherwise one key could withdraw and prove again every
+  -- few minutes and use up the file's finite draws. After any withdrawal, a
+  -- key gets at most three draws per file per week. A still-valid pass is
+  -- reported above first, because reusing it spends no draw.
+  IF since > '-infinity' AND (SELECT count(*) FROM verification_challenges
+      WHERE node_id = owner_id AND file_id = target AND issued_at > moment - interval '168 hours') >= 3
+  THEN RETURN '{"error":"rate_limited"}'; END IF;
 
   IF capacity IS NULL OR bytes_needed + (
     SELECT coalesce(sum(size_bytes),0) FROM committed_files(owner_id,moment) WHERE file_id <> target
@@ -180,7 +181,7 @@ BEGIN
     held AS (
       SELECT mine.snapshot_id,m.hf_repo_id,mine.bytes,total.bytes AS total,
         coalesce(c.copies,0) AS copies,coalesce(c.complete,false) AS complete,
-        s.hf_commit_sha=m.current_hf_commit_sha AS current,
+        coalesce(s.hf_commit_sha=m.current_hf_commit_sha,false) AS current,
         EXISTS (SELECT FROM reservations r WHERE r.node_id=who AND r.snapshot_id=mine.snapshot_id
           AND r.expires_at>moment) AS planned,
         EXISTS (SELECT FROM verification_challenges v JOIN model_files f ON f.id=v.file_id
@@ -190,10 +191,12 @@ BEGIN
       JOIN LATERAL (SELECT sum(size_bytes) AS bytes FROM model_files WHERE snapshot_id=s.id) total ON true
       LEFT JOIN coverage c ON c.snapshot_id=mine.snapshot_id
     ),
-    -- The 200 most widely held, plus the snapshot the caller asks about, so a
-    -- client planning that model always sees its own partial or planned copy.
+    -- The 100 most widely held (the copies a client may drop), the 100 least
+    -- held (the copies that matter most), and the snapshot the caller asks
+    -- about, so a client planning that model always sees its own copy.
     shown AS (
-      (SELECT * FROM held ORDER BY copies DESC,bytes DESC,snapshot_id LIMIT 200)
+      (SELECT * FROM held ORDER BY copies DESC,bytes DESC,snapshot_id LIMIT 100)
+      UNION (SELECT * FROM held ORDER BY copies ASC,bytes DESC,snapshot_id LIMIT 100)
       UNION SELECT * FROM held WHERE snapshot_id=target
     )
     SELECT jsonb_build_object(

@@ -133,6 +133,10 @@ test("a withdrawn copy stops counting at once and counts again only after a late
   assert.equal(before.total_holdings, 1);
   assert.deepEqual(before.holdings, [{ snapshot_id: history, hf_repo_id: "org/history", committed_bytes: "7",
     total_bytes: "7", verified_copies: 1, complete: true, current: true, planned: false, open_check: false }]);
+  // A model with no current commit lists as not current instead of failing the list.
+  await pool.query("UPDATE models SET current_hf_commit_sha=NULL WHERE hf_repo_id='org/history'");
+  assert.equal((await old.list()).holdings[0].current, false);
+  await pool.query("UPDATE models SET current_hf_commit_sha=$1 WHERE hf_repo_id='org/history'",[historySha]);
   assert.equal((await (await old.issue(historyFile)).json()).error, "recent_pass");
   const gone = await old.withdraw(history);
   assert.equal(gone.status, 200);
@@ -240,6 +244,9 @@ test("withdrawing cannot drain a file's draws or hold back the renewal draw", { 
   // Without a withdrawal the key just renews on schedule. After one, a key
   // that already drew three times this week must wait.
   const loop = client(app, drainer.key, drainer.privateKey);
+  assert.equal((await (await loop.issue(file)).json()).error, "recent_pass");
+  // Three draws since an older withdrawal: a resumed run still reuses its valid pass.
+  await pool.query("UPDATE node_backups SET withdrawn_at=now()-interval '4 days' WHERE node_id=$1", [drainerId]);
   assert.equal((await (await loop.issue(file)).json()).error, "recent_pass");
   assert.equal((await loop.withdraw(pin)).status, 200);
   assert.equal((await (await loop.issue(file)).json()).error, "rate_limited");

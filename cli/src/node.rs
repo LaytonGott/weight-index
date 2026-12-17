@@ -207,8 +207,10 @@ fn status(h: &Held, keep: &InUse) -> &'static str {
         "old revision"
     } else if h.planned {
         "planned"
-    } else if !h.complete {
+    } else if !h.complete && h.open_check {
         "checking"
+    } else if !h.complete {
+        "not proven"
     } else if h.copies == 1 {
         "only copy"
     } else if h.copies <= SAFE_OTHERS {
@@ -433,7 +435,27 @@ fn find(client: &Registry, repo: &str) -> Result<Option<Target>> {
             None => return Ok(None),
         }
     }
-    Err(INVALID)
+    Err("Too many registry models contain that name, so the exact one was not found.")
+}
+
+/// A command argument the user can paste into a shell. Paths with spaces or
+/// other special characters are quoted.
+fn arg(raw: &str) -> String {
+    if !raw.is_empty()
+        && raw
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"/\\:._-".contains(&b))
+    {
+        raw.to_owned()
+    } else {
+        format!("\"{raw}\"")
+    }
+}
+
+/// True when double quotes alone cannot keep the text literal in common shells.
+fn needs_care(raw: &str) -> bool {
+    raw.chars()
+        .any(|c| c.is_control() || matches!(c, '"' | '$' | '`' | '!' | '%'))
 }
 
 fn confirm(question: &str) -> bool {
@@ -442,6 +464,15 @@ fn confirm(question: &str) -> bool {
     let mut line = String::new();
     std::io::stdin().lock().read_line(&mut line).is_ok()
         && matches!(line.trim().to_ascii_lowercase().as_str(), "y" | "yes")
+}
+
+/// Free budget now, and the room the target needs. A node over its budget
+/// (capacity lowered below what it holds) must also free the overage, or the
+/// registry still refuses the new model.
+fn room(total: u64, have: u64, capacity: u64, committed: u64) -> (u64, u64) {
+    let over = committed.saturating_sub(capacity);
+    let needed = (total - have.min(total)).saturating_add(over);
+    (capacity.saturating_sub(committed), needed)
 }
 
 /// Reserve the model for this key. Without earlier drops a refused plan is
@@ -514,8 +545,12 @@ pub fn use_model(client: &Registry, o: UseOptions) -> Result<()> {
         println!("Already on this node and counted. Marked in use, so it will not be dropped.");
         return Ok(());
     }
-    let needed = target.total - mine.map_or(0, |h| h.bytes.min(target.total));
-    let free = node.capacity.saturating_sub(node.committed);
+    let (free, needed) = room(
+        target.total,
+        mine.map_or(0, |h| h.bytes),
+        node.capacity,
+        node.committed,
+    );
     let drops = plan_drops(&node.held, &list, &target.id, free, needed).ok_or(
         "Not enough room, and nothing else on this node is safe to drop. Raise your budget with capacity.",
     )?;
@@ -580,19 +615,25 @@ pub fn use_model(client: &Registry, o: UseOptions) -> Result<()> {
     list.add(&target.id, repo)?;
     list.save(o.in_use)?;
     println!();
+    let place = folder.display().to_string();
+    if needs_care(&place) || needs_care(o.registry) {
+        println!(
+            "The folder or registry has characters your shell may change. Check the commands before running them."
+        );
+    }
     println!("Download it from Hugging Face. Nothing passes through the registry:");
     println!(
         "  hf download {} --revision {} --local-dir {}",
         repo,
         target.sha,
-        folder.display()
+        arg(&place)
     );
     println!("Point your app at that folder. Then prove the copy so it counts:");
     println!(
         "  weight-index verify --registry {} --snapshot {} --root {}",
-        o.registry,
+        arg(o.registry),
         target.id,
-        folder.display()
+        arg(&place)
     );
     if target.shareable {
         println!("Its license allows sharing. Seeding is optional: see report-seeding.");
@@ -665,6 +706,36 @@ mod tests {
         assert_eq!(status(&list[4], &keep), "in use");
         assert_eq!(status(&list[5], &keep), "in use");
         assert_eq!(status(&list[6], &keep), "checking");
+        assert_eq!(status(&list[2], &keep), "not proven");
+        list[2].open_check = true;
+        assert_eq!(status(&list[2], &keep), "checking");
+    }
+
+    #[test]
+    fn room_counts_what_the_node_holds_over_its_budget() {
+        assert_eq!(room(5, 0, 20, 10), (10, 5));
+        assert_eq!(room(5, 2, 20, 10), (10, 3));
+        // Capacity 10 with 14 held: dropping 5 is not enough, 9 is.
+        assert_eq!(room(5, 0, 10, 14), (0, 9));
+        let list = vec![held(1, 5, 9), held(2, 4, 9)];
+        let (free, needed) = room(5, 0, 10, 14);
+        assert_eq!(
+            plan_drops(&list, &in_use(&[]), "x", free, needed)
+                .unwrap()
+                .len(),
+            2
+        );
+    }
+
+    #[test]
+    fn printed_paths_survive_copy_and_paste() {
+        assert_eq!(arg(r"C:\Models\org\x"), r"C:\Models\org\x");
+        assert_eq!(arg("/home/me/models"), "/home/me/models");
+        assert_eq!(arg(r"C:\My Models\org\x"), r#""C:\My Models\org\x""#);
+        assert_eq!(arg("http://127.0.0.1:8080"), "http://127.0.0.1:8080");
+        assert!(!needs_care(r"C:\My Models"));
+        assert!(needs_care("/tmp/$HOME"));
+        assert!(needs_care("C:\\100%"));
     }
 
     #[test]

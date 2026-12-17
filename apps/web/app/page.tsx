@@ -1,13 +1,13 @@
 "use client";
 
-import { useEffect, useRef, useState, type CSSProperties } from "react";
-import { RefreshCw, Share } from "lucide-react";
-import { family, bytes, stats, useCatalog, useRead, type Model, type Stats } from "./registry";
+import { useEffect, useRef, useState } from "react";
+import { ArrowRight, RefreshCw } from "lucide-react";
+import { bytes, stats, useCatalog, useRead, type Model, type Stats } from "./registry";
 import { Activity } from "./activity";
-import { CoverageRing, risks } from "./model-ui";
-import { hasMark, Publisher, tint } from "./marks";
+import { ModelList } from "./model-list";
+import { hasMark, Publisher } from "./marks";
 import { Guide, Modal } from "./panels";
-import { TopBar } from "./top-bar";
+import { TopBar, type Panel } from "./top-bar";
 
 const views = {
   all: { label: "All", match: () => true },
@@ -42,33 +42,6 @@ function Network({ data }: { data?: Stats }) {
   </div>;
 }
 
-function Row({ model: m, siblings }: { siblings:number, model: Model }) {
-  return <tr style={{ "--tint": tint(m.repo) } as CSSProperties}>
-    <td><div className="identity">
-      <Publisher repo={m.repo}/>
-      <div className="min-w-0"><a className="open" href={"/models/"+m.repo} aria-label={m.title + ", " + m.repo}>{m.title}</a>
-        <span>{m.publisher} &middot; <span className="size-cell" title={m.total_bytes+" bytes"}>{bytes(m.total_bytes)}</span>
-          {!!m.seeders && m.eligible && <span className="seeds">{format(m.seeders)} {m.seeders === 1 ? "seeder" : "seeders"}</span>}
-          {siblings>1 && <> &middot; <a className="family-link" href={"/models/"+m.repo}>{siblings} variants</a></>}</span></div>
-    </div></td>
-    <td className="actions">
-      {m.eligible && <a className="download" href={"/models/"+m.repo} aria-label={"Keep a copy of "+m.repo} title="Free to share">
-        <Share size={15} aria-hidden="true"/></a>}
-      <div className="copies" title={format(m.verified_backup_count)+" of 3 verified copies"}>
-        <CoverageRing model={m} size={36}/>
-        <span className="count" aria-hidden="true">{format(m.verified_backup_count)}</span>
-        <span className="status sr-only">{risks[m.risk]}</span>
-      </div>
-    </td>
-  </tr>;
-}
-
-const pageSize = 10;
-
-function totalSize(models: Model[]) {
-  return bytes(models.reduce((total, m) => total + size(m), BigInt(0)).toString());
-}
-
 // A pasted Hugging Face link becomes its repository ID.
 function term(input: string) {
   const value = input.trim();
@@ -83,64 +56,49 @@ function Registry({ version, data, refresh, pending, input, setInput }: {
   const [view, setView] = useState<View>("all");
   const [publisher, setPublisher] = useState("");
   const [order, setOrder] = useState<Order>("copies");
-  const [page, setPage] = useState(0);
   const [retry, setRetry] = useState(0);
   const wanted = term(input);
   const invalid = /[^a-zA-Z0-9._/-]/.test(wanted);
   useEffect(() => {
-    if (invalid) return;
-    const timer = setTimeout(() => { setQuery(wanted); setPage(0); }, 250);
+    if (invalid || wanted === query) return;
+    const timer = setTimeout(() => { setQuery(wanted); setPublisher(""); }, 250);
     return () => clearTimeout(timer);
-  }, [wanted, invalid]);
+  }, [wanted, invalid, query]);
   const params = new URLSearchParams({ limit: "100" });
   if (query) params.set("q", query);
   const result = useCatalog("/api/models?" + params, retry + version);
   const loading = !result || query !== wanted;
   const all = result?.data;
   const publishers = [...new Map((all ?? []).filter(m => hasMark(m.repo)).map(m => [owner(m), m.repo])).entries()].slice(0, 8);
-  const models = all?.filter(m => views[view].match(m) && (!publisher || owner(m) === publisher));
-  const ranked = models?.slice().sort((a, b) =>
+  const matches = all?.filter(m => !publisher || owner(m) === publisher);
+  const ordered = matches?.filter(views[view].match).sort((a, b) =>
     order === "largest" ? compare(size(b), size(a)) :
     order === "smallest" ? compare(size(a), size(b)) :
     order === "most" ? b.verified_backup_count - a.verified_backup_count :
     order === "downloads" ? b.downloads - a.downloads :
     a.verified_backup_count - b.verified_backup_count || b.downloads - a.downloads ||
     compare(size(a), size(b)) || a.repo.localeCompare(b.repo));
-  const groups = new Map<string,number>();
-  for (const m of ranked ?? []) groups.set(family(m.title), (groups.get(family(m.title)) ?? 0) + 1);
-  const shown = new Set<string>();
-  const ordered = ranked?.filter(m => {
-    const key = family(m.title);
-    if (shown.has(key)) return false;
-    shown.add(key); return true;
-  });
-  const lastPage = Math.max(0, Math.ceil((ordered?.length ?? 0) / pageSize) - 1);
-  const current = Math.min(page, lastPage);
-  function go(to: number) {
-    document.getElementById("registry")?.focus();
-    setPage(to);
-  }
   function clear() {
-    setInput(""); setQuery(""); setView("all"); setPublisher(""); setPage(0);
+    setInput(""); setQuery(""); setView("all"); setPublisher("");
   }
   const sizeSort = order === "largest" ? "descending" : order === "smallest" ? "ascending" : undefined;
   const copySort = order === "copies" ? "ascending" : order === "most" ? "descending" : undefined;
   return <section className="registry" id="registry" tabIndex={-1} aria-label="Model registry">
     <div className="heading">
-      <h1>All models</h1>
-      <select className="order" aria-label="Sort models" value={order} onChange={e => { setOrder(e.target.value as Order); setPage(0); }}>
+      <h1>Model backups</h1>
+      <select className="order" aria-label="Sort models" value={order} onChange={e => setOrder(e.target.value as Order)}>
         {(Object.keys(orders) as Order[]).map(key => <option key={key} value={key}>{orders[key]}</option>)}
       </select>
     </div>
     <div className="tools">
       <div className="filters" role="group" aria-label="Show">
         {(Object.keys(views) as View[]).map(key => <button key={key} aria-pressed={view === key} className={key} aria-label={views[key].label}
-          aria-description={all ? format(all.filter(views[key].match).length) + " models" : undefined}
-          onClick={() => { setView(key); setPage(0); }}>{views[key].label}{all && <span>{format(all.filter(views[key].match).length)}</span>}</button>)}
+          aria-description={matches ? format(matches.filter(views[key].match).length) + " models" : undefined}
+          onClick={() => setView(key)}>{views[key].label}{matches && <span>{format(matches.filter(views[key].match).length)}</span>}</button>)}
       </div>
       {publishers.length > 1 && <div className="publishers" role="group" aria-label="Publisher">
         {publishers.map(([name, repo]) => <button key={name} aria-pressed={publisher === name} aria-label={name} title={name}
-          onClick={() => { setPublisher(publisher === name ? "" : name); setPage(0); }}><Publisher repo={repo}/></button>)}
+          onClick={() => setPublisher(publisher === name ? "" : name)}><Publisher repo={repo}/></button>)}
       </div>}
     </div>
     {invalid ? <p role="alert" className="empty">Use a publisher or model ID without spaces.</p> :
@@ -150,30 +108,16 @@ function Registry({ version, data, refresh, pending, input, setInput }: {
       !ordered.length ? <div className="empty" role="status">
         {query || publisher || view !== "all" ? <>No matching models<button className="secondary" onClick={clear}>Clear filters</button></>
           : <>No models yet<p>Sealed revisions will appear here after import.</p></>}</div> :
-      <div className="ledger">
-        <table aria-label="Current model revisions">
-          <thead className="sr-only"><tr>
-            <th scope="col" aria-sort={sizeSort}>Model and size</th>
-            <th scope="col" aria-sort={copySort}>Verified copies</th>
-          </tr></thead>
-          <tbody>{ordered.slice(current * pageSize, (current + 1) * pageSize)
-            .map(m => <Row siblings={groups.get(family(m.title))??1} key={m.id} model={m}/>)}</tbody>
-        </table>
-        <div className="summary">
-          <span>{format(models?.length??0)} {models?.length===1?"model":"models"} &middot; {totalSize(models??[])} total{models&&models.length>ordered.length?" in "+ordered.length+" families":""}</span>
-          {lastPage > 0 && <div className="paging">
-            <span aria-live="polite">Page {current + 1}</span>
-            <button disabled={!current} onClick={() => go(current - 1)}>Previous</button>
-            <button disabled={current === lastPage} onClick={() => go(current + 1)}>Next</button>
-          </div>}
-        </div>
-      </div>}
-    <Sync data={data} loading={pending} refresh={refresh}/>
+      <ModelList key={JSON.stringify([view, publisher, order])} models={ordered} sizeSort={sizeSort} copySort={copySort}/>}
+    <div className="registry-links">
+      <a href="/contribute">Find a model that fits your drive <ArrowRight size={14} aria-hidden="true"/></a>
+      <Sync data={data} loading={pending} refresh={refresh}/>
+    </div>
   </section>;
 }
 
 export default function Home() {
-  const [panel, show] = useState<"guide" | "join" | "activity">();
+  const [panel, show] = useState<Panel>();
   const [version, refresh] = useState(0);
   const [input, setInput] = useState("");
   const search = useRef<HTMLInputElement>(null);
@@ -183,19 +127,8 @@ export default function Home() {
     const q = new URLSearchParams(location.search).get("q");
     if (q) setInput(q.slice(0, 160));
   }, []);
-  useEffect(() => {
-    function shortcut(event: KeyboardEvent) {
-      if (event.key !== "/" || event.ctrlKey || event.metaKey || event.altKey || event.isComposing ||
-          event.defaultPrevented || document.querySelector("dialog[open]") ||
-          (event.target instanceof Element && event.target.closest("input,textarea,[contenteditable]"))) return;
-      event.preventDefault();
-      search.current?.focus();
-    }
-    document.addEventListener("keydown", shortcut);
-    return () => document.removeEventListener("keydown", shortcut);
-  }, []);
   return <>
-    <TopBar input={input} setInput={setInput} search={search} show={show}/>
+    <TopBar input={input} setInput={setInput} search={search} show={show} current="models"/>
     <main className="wrap">
       <Registry version={version} data={result?.data} input={input} setInput={setInput}
         pending={!result} refresh={()=>refresh(v=>v+1)}/>

@@ -8,6 +8,7 @@ import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { chromium } from "playwright";
 import { catalog, bytes, stats } from "../../../apps/web/app/registry";
+import { fittingModels, storageGB } from "../../../apps/web/app/storage";
 import { profileSigner } from "./profile-fixture";
 import { buildBank } from "./bank";
 import { parseRevision, saveRevision } from "./huggingface";
@@ -107,6 +108,14 @@ test("browser projection strips links and fails closed on hostile API fields", (
   };
   const project = (m:unknown) => catalog.parse({models:[m],next_cursor:null}).models[0]!;
   assert.equal(project(entry).seeders,1);
+  // A rounded display size, absent bank flag or an incomplete manifest must never imply a fit.
+  const ready = { ...project(entry), bank_ready:true, total_bytes:"5000000000" };
+  assert.deepEqual(fittingModels([
+    project(entry), {...ready,files_missing_sha256:1}, {...ready,verified_backup_count:3},
+    {...ready,total_bytes:"5000000001"}, {...ready,total_bytes:"9007199254740993000000"}, ready,
+  ],5),[ready]);
+  assert.equal(storageGB("9007199"),9007199);
+  for (const bad of ["0","-1","1e5","1.5","9007200","5 GB","\n10"]) assert.equal(storageGB(bad),0);
   for (const license_type of ["bsd_2_clause","bsd_3_clause"]) {
     const license_name = license_type.replaceAll("_","-");
     assert.equal(project({...entry,license_type,snapshots:[{...snapshot,license_type,license_name}]}).seeders,1);
@@ -159,11 +168,16 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
         }
         const text = (value:string) => page.getByText(value,{exact:true}).waitFor();
         const list = async () => { await page.goto(origin); await model("Shared, Example/Shared").waitFor(); };
-        // Every step for one revision: its model page, Keep a copy, then All steps and files.
+        // Verification-only models go straight to the local verification steps.
         async function details(repo:string) {
           await page.goto(origin+"/models/"+repo);
-          await button("Keep a copy").click();
-          await button("All steps and files").click();
+          await page.locator(".keep .action").waitFor();
+          if (await button("Verify my copy").count()) {
+            await button("Verify my copy").click();
+          } else {
+            await page.locator(".keep .action").click();
+            await button("All steps and files").click();
+          }
           await dialog.locator("#panel-title").waitFor();
         }
         const lock = await pg.pool.connect();
@@ -192,7 +206,11 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
           ["At risk","Critical","Critical","Healthy"]);
         // All, Needs copies (fewer than 3 verified), Shareable (MIT and Apache fixtures).
         assert.deepEqual(await page.locator(".filters span").allTextContents(),["4","3","3"]);
-        await text("4 models · 16.4 KB total");
+        await text("4 models \u00b7 2 backed up");
+        assert.deepEqual(await page.locator("thead th").allTextContents(),["Model","Size","Verified copies"]);
+        assert.equal(await page.getByRole("columnheader",{name:"Verified copies"}).isVisible(),true);
+        assert.equal(await page.locator("tbody tr").filter({hasText:"Shared"}).locator(".size-cell").innerText(),"4.1 KB");
+        assert.equal((await page.locator("tbody tr").filter({hasText:"Shared"}).locator(".license").innerText()).trim(),"\u00b7 Apache 2.0");
         await model("Shared, Example/Shared").waitFor();
         assert.equal(await page.locator("tbody tr").count(),4);
         assert.equal(await page.locator("tr").filter({hasText:"Shared"}).locator(".seeds").innerText(),"1 seeder");
@@ -237,7 +255,37 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
         await button("Close").click();
         await search.focus();
         await page.keyboard.press("Tab");
-        await focused("Your node");
+        const contribute = page.getByRole("link",{name:"Contribute",exact:true});
+        assert.ok(await contribute.evaluate(el => el === document.activeElement));
+        await contribute.click();
+        await page.waitForURL(origin+"/contribute");
+        await model("Shared, Example/Shared").waitFor();
+        const space = page.getByLabel("Available space",{exact:true});
+        assert.equal(await space.inputValue(),"20");
+        assert.deepEqual(await page.locator("tbody a.open").allTextContents(),["Shared"]);
+        for (const bad of ["0","-1","1.5","1e5","9007200"]) {
+          await space.fill(bad);
+          await page.locator(".storage").getByRole("alert").waitFor();
+          assert.equal(await page.locator("tbody tr").count(),0);
+        }
+        await button("40 GB").click();
+        assert.equal(await space.inputValue(),"40");
+        await page.getByRole("slider").press("Home");
+        assert.equal(await space.inputValue(),"5");
+        await page.getByRole("slider").press("ArrowRight");
+        assert.equal(await space.inputValue(),"6");
+        await space.fill("75");
+        await capture("storage");
+        await model("Shared, Example/Shared").click();
+        await page.waitForURL(origin+"/models/Example/Shared#space=75");
+        await button("Keep a copy").click();
+        assert.equal(await dialog.getByLabel(/Space to offer/).inputValue(),"75");
+        await button("Close").click();
+        await model("Matching models").click();
+        await model("Shared, Example/Shared").waitFor();
+        assert.equal(await space.inputValue(),"75");
+        await model("All models").click();
+        await model("Shared, Example/Shared").waitFor();
         const sort = page.getByLabel("Sort models");
         await sort.focus();
         await page.keyboard.press("Tab");
@@ -259,6 +307,12 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
         // Tapping a model opens its page, not a dialog.
         await page.keyboard.press("Enter");
         await page.waitForURL(/\/models\/Example\/Shared$/);
+        await button("Keep a copy").waitFor();
+        assert.equal(await page.locator(".spots .held").count(),1);
+        assert.equal(await page.locator(".coverage").innerText(),"1 verified copy \u00b7 2 more needed");
+        await button("View all files").click();
+        await dialog.getByRole("link",{name:"Download fixture.bin"}).waitFor();
+        await button("Close").click();
         await button("Keep a copy").click();
         await dialog.waitFor();
         assert.equal(await dialog.locator("#panel-title").textContent(),"Keep a copy");
@@ -392,7 +446,12 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
           await dialog.getByLabel(/Available space/).waitFor();
           await capture("setup-"+width);
           await button("Close").click();
-          await button("Your node").click();
+          await contribute.click();
+          await model("Shared, Example/Shared").waitFor();
+          assert.equal(await page.locator("tbody tr").count(),1);
+          await capture("storage-"+width);
+          assert.ok(await fits());
+          await button("Set up the CLI").click();
           await dialog.waitFor();
           assert.ok((await dialog.innerText()).includes("register --registry "+origin+" --bytes"));
           assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth));
@@ -417,9 +476,12 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
         await pg.pool.query("UPDATE models SET redistribution_allowed=true WHERE hf_repo_id='Example/Shared'");
         await pg.pool.query("UPDATE models SET bt_v2_infohash=$1 WHERE hf_repo_id='Example/Shared'",[swarm]);
         await refresh.click();
-        await page.locator("tr").filter({hasText:"Shared"}).locator(".download").waitFor();
+        await page.locator(".filters .shareable span").filter({hasText:/^3$/}).waitFor();
         assert.equal(await page.locator("tr").filter({hasText:"Shared"}).locator(".seeds").count(),0);
         assert.ok(await refresh.evaluate(el => el===document.activeElement));
+        await button("Shareable").click();
+        await model("Shared, Example/Shared").waitFor();
+        assert.equal(await model("Restricted, Example/Restricted").count(),0);
         await details("Example/Shared");
         await file.click();
         await text(checksum);
@@ -462,16 +524,7 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
         assert.equal(first.length,10);
         await rows.last().focus();
         await page.keyboard.press("Tab");
-        const familyLink=page.locator("tbody tr").last().locator(".family-link");
-        if(await familyLink.count()){
-          assert.ok(await familyLink.evaluate(el=>el===document.activeElement));
-          await page.keyboard.press("Tab");
-        }
-        const downloadButton=page.locator("tbody tr").last().locator(".download");
-        if(await downloadButton.count()){
-          assert.ok(await downloadButton.evaluate(el=>el===document.activeElement));
-          await page.keyboard.press("Tab");
-        }
+        assert.equal(await page.locator("tbody tr").last().getByRole("link").count(),1);
         await focused("Next");
         await page.keyboard.press("Enter");
         await page.locator("tbody tr").first().waitFor();
@@ -560,14 +613,31 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
           assert.ok(await dialog.locator(".panel-body").evaluate(el => el.scrollWidth <= el.clientWidth));
           await button("Close").click();
         }
-        await page.goto(origin+"/models/Qwen/Qwen2.5-72B");
+        // Same-family variants have distinct rows and remain discoverable on the model page.
+        const variant = "Qwen/Qwen2.5-72B-Instruct";
+        await saveRevision(pg.db,parseRevision({repo:variant,originCountry:"US"}, {
+          id:variant,sha:"f".repeat(40),cardData:{license:"apache-2.0"},
+          siblings:[{rfilename:"file",size:1,blobId:"e".repeat(40),lfs:{size:1,sha256:sha(Buffer.from("x"))}}],
+        }));
+        await page.goto(origin+"/?q=Qwen2.5-72B");
+        await model("Qwen2.5-72B-Instruct, "+variant).waitFor();
+        await model("Qwen2.5-72B, Qwen/Qwen2.5-72B").waitFor();
+        assert.equal(await rows.count(),2);
+        const ring = page.getByRole("row").filter({has:model("Qwen2.5-72B, Qwen/Qwen2.5-72B")}).locator(".copies");
+        const bounds = await ring.boundingBox();
+        assert.ok(bounds);
+        await page.mouse.click(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
         await page.locator(".files li").first().waitFor();
+        assert.equal(await page.locator(".variants a").getAttribute("href"),"/models/"+variant);
         assert.equal(await page.locator("h1").textContent(),"Qwen2.5-72B");
-        assert.equal(await page.locator(".keep code").textContent(),"weight-index use Qwen/Qwen2.5-72B --registry "+origin);
-        assert.deepEqual(await page.locator(".facts dt").allTextContents(),["Commit","Sealed","Checksums"]);
+        assert.equal(await page.locator(".pills span").last().innerText(),"Qwen license");
+        await text("Verification paused");
+        assert.equal(await button("Keep a copy").count(),0);
+        assert.deepEqual(await page.locator(".facts dt").allTextContents(),["Commit","Sealed","Checksums","Public mirrors"]);
         assert.ok((await page.locator(".files li").count())<=3);
-        // Keep a copy opens the short steps. Unchecked files say the copy will not count yet.
-        await button("Keep a copy").click();
+        // Setup stays available, but no use command is offered while checks are pending.
+        await button("Setup details").click();
+        assert.equal(await button("Copy keep command").count(),0);
         assert.equal(await dialog.locator("#panel-title").textContent(),"Keep a copy");
         await dialog.getByText(/will not count yet/).waitFor();
         await button("All steps and files").click();
@@ -580,7 +650,7 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
         }
         // Show all lists only the revision's files, each with its checksum and download.
         await page.goto(origin+"/models/Lab/Unpublished");
-        await button("Show all").click();
+        await button("View all files").click();
         await dialog.waitFor();
         assert.equal(await dialog.locator("#panel-title").textContent(),"Files");
         await dialog.locator(".file-list li").first().waitFor();

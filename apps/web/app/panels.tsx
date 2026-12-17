@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowLeft, ArrowRight, Check, ChevronRight, Copy, Download, File, Magnet, X } from "lucide-react";
 import { CoverageRing, licenseName, risks } from "./model-ui";
 import { Publisher } from "./marks";
+import { storageGB } from "./storage";
 import { bytes, freshMagnet, manifest, readManifest, useRead, type ManifestFile, type Model } from "./registry";
 
 export function Modal({ close, children }: { close: () => void, children: ReactNode }) {
@@ -46,12 +47,11 @@ export function registryOrigin() {
     ? origin : null;
 }
 
-function Setup({ pin }: { pin?: Model }) {
+function Setup({ space = 50 }: { space?: number }) {
   const origin = registryOrigin();
-  const minimum = pin ? (BigInt(pin.total_bytes) + 999999999n) / 1000000000n : 1n;
-  const [input, setInput] = useState(pin ? String(minimum) : "50");
-  const budget = /^[1-9][0-9]{0,6}$/.test(input) ? BigInt(input) * 1000000000n : 0n;
-  const valid = budget > 0n && budget <= BigInt(Number.MAX_SAFE_INTEGER) && (!pin || budget >= BigInt(pin.total_bytes));
+  const [input, setInput] = useState(String(space));
+  const budget = BigInt(storageGB(input)) * 1000000000n;
+  const valid = budget > 0n;
   return <>
     <p>Keep a model on your own disk. The CLI sends signed proofs without uploading your files. Seeding is optional.</p>
     <h3>1. Set up the command line</h3>
@@ -72,25 +72,23 @@ function Setup({ pin }: { pin?: Model }) {
         aria-invalid={!valid} onChange={event => setInput(event.target.value)}/> GB</label>
       {valid ? <CopyValue key={String(budget)} label="registration command"
         text={"weight-index register --registry " + origin + " --bytes " + budget}/> :
-        <p role="alert">{minimum > 9007199n ? "This revision exceeds the per-node storage limit." : "Enter a whole number from " + minimum + " to 9,007,199 GB."}</p>}
-      {!pin && <>
-        <h3>4. Find a model that fits</h3>
-        <CopyValue text={"weight-index recommend --registry " + origin} label="recommendation command"/>
-        <p>Check the publisher terms and obtain the exact revision independently. Open that model in the registry and choose Verify a copy.</p>
-        <details className="more">
-          <summary>Optional public profile<ChevronRight size={16}/></summary>
-          <p>Your profile starts private. Publishing links future verified backups, model names and UTC dates to a random ID. Hiding it removes the feed entries. Others may have saved them.</p>
-          <h4>Publish profile</h4>
-          <CopyValue text={"weight-index profile publish --registry " + origin} label="publish command"/>
-          <h4>Hide profile</h4>
-          <CopyValue text={"weight-index profile hide --registry " + origin} label="hide command"/>
-        </details>
-      </>}
+        <p role="alert">Enter a whole number from 1 to 9,007,199 GB.</p>}
+      <h3>4. Find a model that fits</h3>
+      <CopyValue text={"weight-index recommend --registry " + origin} label="recommendation command"/>
+      <p>Check the publisher terms and obtain the exact revision independently. Open the model in the registry for verification steps.</p>
+      <details className="more">
+        <summary>Optional public profile<ChevronRight size={16}/></summary>
+        <p>Your profile starts private. Publishing links future verified backups, model names and UTC dates to a random ID. Hiding it removes the feed entries. Others may have saved them.</p>
+        <h4>Publish profile</h4>
+        <CopyValue text={"weight-index profile publish --registry " + origin} label="publish command"/>
+        <h4>Hide profile</h4>
+        <CopyValue text={"weight-index profile hide --registry " + origin} label="hide command"/>
+      </details>
     </> : <p>Open the registry over HTTPS to register.</p>}
   </>;
 }
 
-export function Guide({ join }: { join: boolean }) {
+export function Guide({ join, space }: { join: boolean, space?: number }) {
   const [setup, setSetup] = useState(join);
   const title = useRef<HTMLHeadingElement>(null);
   function switchGuide(next: boolean) {
@@ -101,7 +99,7 @@ export function Guide({ join }: { join: boolean }) {
   return <>
     {!join && setup && <button className="help" onClick={() => switchGuide(false)}><ArrowLeft size={15}/>How it works</button>}
     <h2 id="panel-title" tabIndex={-1} ref={title}>{setup ? "Contribute storage" : "How it works"}</h2>
-    {setup ? <Setup/> : <>
+    {setup ? <Setup space={space}/> : <>
       <p>Volunteers keep model files on their own disks. The registry tracks each revision and checks who still has a copy.</p>
       <h3>Which models need help?</h3>
       <dl className="legend">
@@ -111,7 +109,7 @@ export function Guide({ join }: { join: boolean }) {
       </dl>
       <h3>What counts as a backup?</h3>
       <p>The command line tool checks every file against its SHA-256. A key counts once it passes a random spot check on every nonempty file within 30 days.</p>
-      <p>The headline counts models with at least one verified copy. Verified storage counts the revision size once per verified key. Keys may share a disk, and samples cannot prove every byte is intact.</p>
+      <p>Backed up means at least one verified copy. Verified storage counts the revision size once per verified key. Keys may share a disk, and samples cannot prove every byte is intact.</p>
       <h3>Can I get files here?</h3>
       <p>The registry hosts no model files. For eligible revisions, verified contributors can report seeding through an external client. Each report lasts one hour and does not guarantee availability.</p>
       <button className="action" onClick={() => switchGuide(true)}>Contribute storage<ArrowRight size={16}/></button>
@@ -223,13 +221,18 @@ function Revision({ pin }: { pin: Model }) {
   </details>;
 }
 
-export function Details({ pin }: { pin: Model }) {
+function useBudget(pin: Model, spaceGB = 0) {
+  const minimum = (BigInt(pin.total_bytes) + 999999999n) / 1000000000n;
+  const [space, setSpace] = useState(String(BigInt(spaceGB) >= minimum ? spaceGB : minimum));
+  const budget = BigInt(storageGB(space));
+  return { space, setSpace, minimum, budget, valid: budget > 0n && budget >= minimum };
+}
+
+export function Details({ pin, spaceGB }: { pin: Model, spaceGB?: number }) {
   const origin = registryOrigin();
   const copies = pin.verified_backup_count;
   const needed = 3 - copies;
-  const minimum=(BigInt(pin.total_bytes)+999999999n)/1000000000n;
-  const [space,setSpace]=useState(String(minimum));
-  const budget=/^[1-9]\d{0,6}$/.test(space)?BigInt(space):0n;
+  const { space, setSpace, minimum, budget, valid } = useBudget(pin, spaceGB);
   const folder="./model-"+pin.id;
   const pull="weight-index pull "+pin.repo+" --registry "+origin+" --out "+folder;
   const verify="weight-index verify --registry "+origin+" --snapshot "+pin.id+" --root "+folder;
@@ -239,7 +242,7 @@ export function Details({ pin }: { pin: Model }) {
       <Publisher repo={pin.repo}/>
       <div>
         <h2 tabIndex={-1} id="panel-title"><bdi>{pin.title}</bdi></h2>
-        <p><bdi>{pin.publisher}</bdi> &middot; {bytes(pin.total_bytes)} &middot; {licenseName(pin.license_name)}</p>
+        <p><bdi>{pin.publisher}</bdi> &middot; {bytes(pin.total_bytes)} &middot; {licenseName(pin)}</p>
       </div>
     </div>
     <div>
@@ -277,8 +280,8 @@ export function Details({ pin }: { pin: Model }) {
         !origin ? <p>Use HTTPS for CLI instructions.</p> : <>
         <p>Keep the downloaded folder read-only. New contributors run all three commands once. Already registered? Run only the last line.</p>
         <label className="budget">Available space <input inputMode="numeric" value={space} maxLength={7}
-          aria-invalid={budget<minimum||budget>9007199n} onChange={e=>setSpace(e.target.value)}/> GB</label>
-        {budget>=minimum && budget<=9007199n ?
+          aria-invalid={!valid} onChange={e=>setSpace(e.target.value)}/> GB</label>
+        {valid ?
           <CopyValue label="verification commands" text={["weight-index init",register,verify].join("\n")}/> :
           <p role="alert">Enter a whole number from {String(minimum)} to 9,007,199 GB.</p>}
         <p>After the checks pass, refresh the registry to see the count. Keep your private key safe and renew proofs within 30 days.</p>
@@ -292,12 +295,9 @@ export function Details({ pin }: { pin: Model }) {
 }
 
 // The short path: install, set up once, then one use command. Everything else sits behind "All steps and files".
-export function KeepCopy({ pin, more }: { pin: Model, more: () => void }) {
+export function KeepCopy({ pin, more, spaceGB }: { pin: Model, more: () => void, spaceGB?: number }) {
   const origin = registryOrigin();
-  const minimum = (BigInt(pin.total_bytes) + 999999999n) / 1000000000n;
-  const [space, setSpace] = useState(String(minimum));
-  const budget = /^[1-9]\d{0,6}$/.test(space) ? BigInt(space) : 0n;
-  const valid = budget >= minimum && budget <= 9007199n;
+  const { space, setSpace, minimum, budget, valid } = useBudget(pin, spaceGB);
   return <>
     <div className="model-title">
       <Publisher repo={pin.repo}/>
@@ -306,7 +306,7 @@ export function KeepCopy({ pin, more }: { pin: Model, more: () => void }) {
         <p><bdi>{pin.title}</bdi> &middot; {bytes(pin.total_bytes)}</p>
       </div>
     </div>
-    <p>Store it on your own drive. Your files never leave your computer. The registry only checks that you still have them.</p>
+    <p>Keep the files on your drive. The registry checks your copy without uploading it.</p>
     {!origin ? <p>Open the registry over HTTPS to get the commands.</p> : <>
       <h3>1. Install the tool</h3>
       <h4>macOS or Linux</h4>
@@ -320,11 +320,12 @@ export function KeepCopy({ pin, more }: { pin: Model, more: () => void }) {
       {valid ? <CopyValue label="setup commands"
         text={"weight-index init\nweight-index register --registry " + origin + " --bytes " + budget * 1000000000n}/> :
         <p role="alert">{minimum > 9007199n ? "This model is larger than one node can offer." : "Enter a whole number from " + minimum + " to 9,007,199 GB."}</p>}
-      <h3>3. Keep this model</h3>
-      <p>Checks your space, then shows the download and the check that makes your copy count.</p>
-      <CopyValue label="keep command" text={"weight-index use " + pin.repo + " --registry " + origin}/>
-      {(pin.files_missing_sha256 > 0 || !pin.bank_ready) &&
-        <p role="status">Your copy will not count yet. The registry is still waiting for checksums or new checks for this model.</p>}
+      {pin.files_missing_sha256 || !pin.bank_ready ?
+        <p role="status">Your copy will not count yet. The registry is waiting for checksums or new checks.</p> : <>
+          <h3>3. Keep this model</h3>
+          <p>Check your space, then follow the download and verification steps.</p>
+          <CopyValue label="keep command" text={"weight-index use " + pin.repo + " --registry " + origin}/>
+        </>}
     </>}
     <button className="secondary" onClick={more}>All steps and files <ChevronRight size={15} aria-hidden="true"/></button>
   </>;

@@ -8,8 +8,10 @@ const licenseLabels = new Map([
   ["qwen", "Qwen"], ["deepseek", "DeepSeek"], ["lfm1.0", "LFM 1.0"],
 ]);
 
-export function licenseName(name: Model["license_name"]) {
-  return licenseLabels.get(name?.toLowerCase() ?? "") ?? name ?? "Unknown";
+export function licenseName({ license_name, publisher }: Model) {
+  if (!license_name) return "Unknown license";
+  const label = licenseLabels.get(license_name.toLowerCase()) ?? license_name;
+  return label.toLowerCase() === publisher.toLowerCase() ? label + " license" : label;
 }
 
 export function CoverageRing({ model: m, size = 16 }: { model: Model, size?: number }) {

@@ -40,8 +40,9 @@ function client(app: NodePgDatabase, key: string, privateKey: KeyObject) {
     return new Request(origin + target, { method: "POST", body, headers: { "content-type": "application/json",
       authorization: `Ed25519 key=${key},ts=${ts},nonce=${nonce},sig=${sig}` } });
   }
-  const withdraw = (snapshot_id: string) =>
-    backupWrite(app, origin, request("/api/backups/withdraw", { snapshot_id }), "withdraw");
+  const withdraw = (snapshot_id: string, min_others?: number) =>
+    backupWrite(app, origin, request("/api/backups/withdraw",
+      min_others === undefined ? { snapshot_id } : { snapshot_id, min_others }), "withdraw");
   const list = async () => {
     const result = await backupWrite(app, origin, request("/api/backups/list", {}), "list");
     assert.equal(result.status, 200);
@@ -131,7 +132,7 @@ test("a withdrawn copy stops counting at once and counts again only after a late
   assert.equal(before.committed_bytes, "7");
   assert.equal(before.total_holdings, 1);
   assert.deepEqual(before.holdings, [{ snapshot_id: history, hf_repo_id: "org/history", committed_bytes: "7",
-    total_bytes: "7", verified_copies: 1, complete: true, current: true, planned: false }]);
+    total_bytes: "7", verified_copies: 1, complete: true, current: true, planned: false, open_check: false }]);
   assert.equal((await (await old.issue(historyFile)).json()).error, "recent_pass");
   const gone = await old.withdraw(history);
   assert.equal(gone.status, 200);
@@ -158,6 +159,7 @@ test("a withdrawn copy stops counting at once and counts again only after a late
   // An open challenge must settle first, so it can never be answered from a deleted copy.
   const pending = await member();
   assert.equal((await pending.issue(b.file)).status, 200);
+  assert.equal((await pending.list()).holdings[0].open_check, true);
   const open = await pending.withdraw(b.id);
   assert.equal(open.status, 409);
   assert.equal((await open.json()).error, "challenge_open");
@@ -179,7 +181,10 @@ test("a withdrawn copy stops counting at once and counts again only after a late
     assert.equal((await missing.json()).error, "backup_not_found");
   }
   for (const input of [{ snapshot_id: a.id, node_id: helper.id }, { snapshot_id: "bad" },
-    `{"snap\\u0073hot_id":"${a.id}"}`, `{"snapshot_id":"${a.id}","snapshot_id":"${a.id}"}`]) {
+    `{"snap\\u0073hot_id":"${a.id}"}`, `{"snapshot_id":"${a.id}","snapshot_id":"${a.id}"}`,
+    { snapshot_id: a.id, min_others: 0 }, { snapshot_id: a.id, min_others: 11 },
+    { snapshot_id: a.id, min_others: "3" }, { snapshot_id: a.id, min_others: 1.5 },
+    `{"snapshot_id":"${a.id}","min_others":3,"min_others":3}`]) {
     const rejected = await backupWrite(app, origin, helper.request("/api/backups/withdraw", input), "withdraw");
     assert.equal(rejected.status, 400);
     assert.equal((await rejected.json()).error, "invalid_backup");
@@ -253,6 +258,62 @@ test("withdrawing cannot drain a file's draws or hold back the renewal draw", { 
   await second.prove(last.file, last.bytes);
 });
 
+test("racing withdrawals keep the copies they ask for", { timeout: 120000 }, async t => {
+  const { db, pool, app } = await testPostgres(t);
+  const { seed, member, copies } = await fixture(t, db, pool, app);
+  const kept = await seed("kept", 5);
+  const holders = [await member(), await member(), await member(), await member(), await member()];
+  for (const h of holders) await h.prove(kept.file, kept.bytes);
+  assert.equal(await copies(kept.id), 5);
+
+  // Each racer sees four others. Only two may leave if three must remain.
+  const results = await Promise.all(holders.slice(0, 4).map(h => h.withdraw(kept.id, 3)));
+  const codes = await Promise.all(results.map(async r => r.status === 200 ? "ok" : (await r.json()).error));
+  assert.deepEqual(codes.filter(c => c === "ok").length, 2);
+  assert.deepEqual(codes.filter(c => c !== "ok"), ["too_few_copies", "too_few_copies"]);
+  assert.equal(await copies(kept.id), 3);
+  // Without a floor the key decides alone.
+  const stayed = holders.find((_, i) => i < 4 && codes[i] !== "ok")!;
+  assert.equal((await stayed.withdraw(kept.id)).status, 200);
+  assert.equal(await copies(kept.id), 2);
+
+});
+
+test("a withdrawal closes checks that ran out, so a fresh copy starts clean", { timeout: 120000 }, async t => {
+  const slow = identity();
+  const slowId = randomUUID(), pin = randomUUID(), file = randomUUID();
+  const bytes = randomBytes(7), commit = "f".repeat(40);
+  const { db, pool, app } = await testPostgres(t, async old => {
+    // A check issued 15 minutes ago that ran out 5 minutes ago, never swept.
+    await old.query("INSERT INTO models(hf_repo_id,display_name,publisher) VALUES ('org/late','late','org')");
+    await old.query("INSERT INTO model_snapshots(id,model_id,hf_commit_sha) SELECT $1,id,$2 FROM models",[pin,commit]);
+    await old.query(`INSERT INTO model_files(id,snapshot_id,path,size_bytes,is_lfs,sha256,sha256_source)
+      VALUES ($1,$2,'weights',7,true,$3,'hf_lfs')`,[file,pin,digest(bytes)]);
+    await old.query("UPDATE model_snapshots SET sealed_at=now()");
+    await old.query("INSERT INTO nodes(id,auth_method,ed25519_public_key) VALUES ($1,'ed25519',$2)",[slowId,slow.key]);
+    await old.query("INSERT INTO node_backups(node_id,file_id) VALUES ($1,$2)",[slowId,file]);
+    const secret = randomBytes(32);
+    await old.query(`INSERT INTO verification_challenges
+      (id,file_id,node_id,"offset",length,nonce,expected_digest,reference_source,status,issued_at,expires_at)
+      VALUES ($1,$2,$3,0,7,$4,$5,'precomputed','issued',now()-interval '15 minutes',now()-interval '5 minutes')`,
+      [randomUUID(),file,slowId,secret.toString("hex"),digest(Buffer.concat([secret,bytes]))]);
+  });
+  await pool.query("UPDATE models SET current_hf_commit_sha=$1 WHERE hf_repo_id='org/late'",[commit]);
+  await pool.query("UPDATE nodes SET capacity_bytes=100 WHERE id=$1",[slowId]);
+  const { dir, copies } = await fixture(t, db, pool, app);
+  await writeFile(join(dir.path, "weights"), bytes);
+  await buildBank(db, pin, dir.path, 8);
+
+  const user = client(app, slow.key, slow.privateKey);
+  assert.equal((await user.withdraw(pin)).status, 200);
+  const { rows: [after] } = await pool.query(`SELECT c.status,b.consecutive_failures AS failures
+    FROM verification_challenges c JOIN node_backups b ON b.node_id=c.node_id AND b.file_id=c.file_id
+    WHERE c.node_id=$1`, [slowId]);
+  assert.deepEqual(after, { status: "expired", failures: 0 });
+  await user.prove(file, bytes);
+  assert.equal(await copies(pin), 1);
+});
+
 test("compiled client makes room for a model by dropping only widely kept copies", { timeout: 300000 }, async t => {
   const { stdout } = await run("cargo", ["build", "--locked", "--bin", "weight-index", "--message-format=json"],
     { maxBuffer: 16 * 1024 * 1024 });
@@ -263,6 +324,7 @@ test("compiled client makes room for a model by dropping only widely kept copies
   const { dir, seed, member, copies } = await fixture(t, db, pool, app);
   const popular = await seed("popular", 5), rare = await seed("rare", 4);
   const wanted = await seed("wanted", 5, "mit"), bigger = await seed("bigger", 8);
+  const long = await seed("l".repeat(96), 2);
   for (let i = 0; i < 3; i++) await (await member()).prove(popular.file, popular.bytes);
 
   const seen: string[] = [];
@@ -340,5 +402,10 @@ test("compiled client makes room for a model by dropping only widely kept copies
   assert.equal(await copies(rare.id), 0);
   assert.match((await cli("unuse", "org/wanted")).stdout, /no longer marked in use/);
   await assert.rejects(cli("unuse", "org/wanted"), /not on the in-use list/);
+
+  // The catalog search takes 96 characters. Longer ids still resolve exactly.
+  assert.match((await cli("use", "--registry", origin, "org/" + "l".repeat(96))).stdout,
+    new RegExp(`Planned org/${"l".repeat(96)} `));
+  assert.equal((await pool.query("SELECT FROM reservations WHERE snapshot_id=$1", [long.id])).rowCount, 1);
   assert.ok(seen.every(line => /^(GET \/api\/(models|manifest)|POST \/api\/(nodes|challenges|backups|assignments)\/[a-z]+)$/.test(line)));
 });

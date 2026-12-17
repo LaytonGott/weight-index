@@ -141,7 +141,10 @@ END $fn$;
 -- list: the key's own committed snapshots, most widely held first. A target
 -- snapshot is always included when the key holds or plans it.
 -- withdraw: the key deleted its copy. Counts, plans and seeding reports end now.
-CREATE FUNCTION public.backup_action(actor text, action text, target uuid) RETURNS jsonb
+-- With min_others set, the withdrawal happens only while at least that many
+-- other keys still hold a counted copy. Withdrawals of one snapshot run one at
+-- a time, so racing keys cannot all drop below it.
+CREATE FUNCTION public.backup_action(actor text, action text, target uuid, min_others int) RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
 DECLARE
   who uuid;
@@ -179,7 +182,10 @@ BEGIN
         coalesce(c.copies,0) AS copies,coalesce(c.complete,false) AS complete,
         s.hf_commit_sha=m.current_hf_commit_sha AS current,
         EXISTS (SELECT FROM reservations r WHERE r.node_id=who AND r.snapshot_id=mine.snapshot_id
-          AND r.expires_at>moment) AS planned
+          AND r.expires_at>moment) AS planned,
+        EXISTS (SELECT FROM verification_challenges v JOIN model_files f ON f.id=v.file_id
+          WHERE v.node_id=who AND f.snapshot_id=mine.snapshot_id AND v.status='issued'
+            AND v.expires_at>moment) AS open_check
       FROM mine JOIN model_snapshots s ON s.id=mine.snapshot_id JOIN models m ON m.id=s.model_id
       JOIN LATERAL (SELECT sum(size_bytes) AS bytes FROM model_files WHERE snapshot_id=s.id) total ON true
       LEFT JOIN coverage c ON c.snapshot_id=mine.snapshot_id
@@ -196,17 +202,30 @@ BEGIN
       'total_holdings',(SELECT count(*) FROM held),
       'holdings',coalesce((SELECT jsonb_agg(jsonb_build_object('snapshot_id',snapshot_id,
         'hf_repo_id',hf_repo_id,'committed_bytes',bytes::text,'total_bytes',total::text,
-        'verified_copies',copies,'complete',complete,'current',current,'planned',planned)
+        'verified_copies',copies,'complete',complete,'current',current,'planned',planned,
+        'open_check',open_check)
         ORDER BY copies DESC,bytes DESC,snapshot_id) FROM shown),'[]')) INTO listing;
     RETURN listing;
   ELSIF action='withdraw' THEN
+    PERFORM FROM model_snapshots WHERE id=target FOR NO KEY UPDATE;
+    -- Checks that ran out unanswered belong to the deleted copy. Close them
+    -- here, so they do not count as failures against a fresh copy later.
+    UPDATE verification_challenges c SET status='expired' FROM model_files f
+      WHERE f.id=c.file_id AND f.snapshot_id=target AND c.node_id=who
+        AND c.status='issued' AND c.expires_at<=moment;
     -- An open challenge may still be answered from the old copy. Let it settle first.
     IF EXISTS (SELECT FROM verification_challenges c JOIN model_files f ON f.id=c.file_id
       WHERE c.node_id=who AND f.snapshot_id=target AND c.status='issued' AND c.expires_at>moment)
       THEN RETURN '{"error":"challenge_open"}'; END IF;
+    IF min_others IS NOT NULL AND (SELECT count(*) FROM complete_nodes c
+        WHERE c.snapshot_id=target AND c.node_id<>who) < min_others
+      THEN RETURN '{"error":"too_few_copies"}'; END IF;
     DELETE FROM reservations WHERE node_id=who AND snapshot_id=target;
     GET DIAGNOSTICS plans_ended = ROW_COUNT;
-    UPDATE node_backups b SET withdrawn_at=moment,is_seeding=false FROM model_files f
+    -- A fresh copy starts without the old one's failure backoff. The weekly
+    -- draw cap in issue_challenge still applies after any withdrawal.
+    UPDATE node_backups b SET withdrawn_at=moment,is_seeding=false,consecutive_failures=0
+      FROM model_files f
       WHERE b.file_id=f.id AND f.snapshot_id=target AND b.node_id=who;
     GET DIAGNOSTICS files_ended = ROW_COUNT;
     DELETE FROM seeding_leases WHERE node_id=who AND snapshot_id=target;
@@ -216,9 +235,9 @@ BEGIN
   RAISE EXCEPTION 'invalid backup action';
 END $$;
 --> statement-breakpoint
-REVOKE ALL ON FUNCTION public.backup_action(text,text,uuid) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.backup_action(text,text,uuid,int) FROM PUBLIC;
 --> statement-breakpoint
-GRANT EXECUTE ON FUNCTION public.backup_action(text,text,uuid) TO weight_index_app;
+GRANT EXECUTE ON FUNCTION public.backup_action(text,text,uuid,int) TO weight_index_app;
 --> statement-breakpoint
 -- Same view as 0024, but a withdrawn copy no longer holds back a renewal draw.
 CREATE OR REPLACE VIEW public.verified_backup_counts AS

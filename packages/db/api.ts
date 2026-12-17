@@ -20,7 +20,7 @@ const webGrants = [
   "UPDATE write_receipts.registration",
   "EXECUTE issue_challenge(text,uuid)", "EXECUTE lock_challenge(text,uuid)",
   "EXECUTE finish_challenge(text,uuid,text,boolean)", "EXECUTE assignment(text,text,uuid)",
-  "EXECUTE seeding_report(text,uuid,text)", "EXECUTE backup_action(text,text,uuid)", "EXECUTE profile_setting(text,uuid,boolean)",
+  "EXECUTE seeding_report(text,uuid,text)", "EXECUTE backup_action(text,text,uuid,integer)", "EXECUTE profile_setting(text,uuid,boolean)",
   "EXECUTE recent_activity(uuid)", "SELECT active_mirrors", "EXECUTE advertise_mirror(text,uuid,text,text)",
 ];
 

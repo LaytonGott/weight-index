@@ -215,7 +215,7 @@ fn run(cli: Cli) -> Result<(), &'static str> {
             );
         }
         Command::Withdraw { registry, snapshot } => {
-            node::withdraw(&Registry::new(&registry, &load()?)?, &snapshot)?;
+            node::withdraw(&Registry::new(&registry, &load()?)?, &snapshot, None)?;
             println!("Withdrawn. Delete the files now; this copy no longer counts.");
             return Ok(());
         }

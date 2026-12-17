@@ -32,6 +32,7 @@ struct Holding {
     complete: bool,
     current: bool,
     planned: bool,
+    open_check: bool,
 }
 
 /// One snapshot this key holds or plans to hold, as the registry counts it.
@@ -45,6 +46,8 @@ pub struct Held {
     pub complete: bool,
     pub current: bool,
     pub planned: bool,
+    /// A spot check is outstanding, so the copy cannot be dropped yet.
+    pub open_check: bool,
 }
 
 pub struct Node {
@@ -100,6 +103,9 @@ fn read_error(response: ureq::http::Response<ureq::Body>) -> &'static str {
             "A check is still open for this snapshot. Let it finish or expire (10 minutes), then retry."
         }
         (409, "replayed") => "This signed request was already received. Retry.",
+        (409, "too_few_copies") => {
+            "Too few other keys hold it now, so it was kept. Nothing else changed."
+        }
         (404, "backup_not_found") => "This key holds no copy or plan for that snapshot.",
         (401, _) => "Check registration, identity and system clock.",
         (429, _) => "Request limit reached. Retry later.",
@@ -144,6 +150,7 @@ pub fn node(client: &Registry, target: Option<&str>) -> Result<Node> {
             complete: h.complete,
             current: h.current,
             planned: h.planned,
+            open_check: h.open_check,
         });
     }
     let node = Node {
@@ -160,7 +167,7 @@ pub fn node(client: &Registry, target: Option<&str>) -> Result<Node> {
 /// Returns None when safe drops cannot free enough space.
 pub fn plan_drops<'a>(
     held: &'a [Held],
-    keep: &HashSet<String>,
+    keep: &InUse,
     target: &str,
     free: u64,
     needed: u64,
@@ -169,8 +176,9 @@ pub fn plan_drops<'a>(
         .iter()
         .filter(|h| {
             h.id != target
-                && !keep.contains(&h.id)
+                && !keep.covers(h)
                 && !h.planned
+                && !h.open_check
                 && h.current
                 && h.complete
                 && h.copies > SAFE_OTHERS
@@ -194,7 +202,7 @@ pub fn plan_drops<'a>(
     (room >= needed).then_some(chosen)
 }
 
-fn status(h: &Held, keep: &HashSet<String>) -> &'static str {
+fn status(h: &Held, keep: &InUse) -> &'static str {
     if !h.current {
         "old revision"
     } else if h.planned {
@@ -205,8 +213,10 @@ fn status(h: &Held, keep: &HashSet<String>) -> &'static str {
         "only copy"
     } else if h.copies <= SAFE_OTHERS {
         "needed"
-    } else if keep.contains(&h.id) {
+    } else if keep.covers(h) {
         "in use"
+    } else if h.open_check {
+        "checking"
     } else {
         "safe to drop"
     }
@@ -227,7 +237,7 @@ pub fn size(bytes: u64) -> String {
 
 pub fn holdings(client: &Registry, in_use: &Path) -> Result<()> {
     let node = node(client, None)?;
-    let keep = InUse::load(in_use)?.ids();
+    let keep = InUse::load(in_use)?;
     println!(
         "{} of {} committed. {} free.",
         size(node.committed),
@@ -238,7 +248,7 @@ pub fn holdings(client: &Registry, in_use: &Path) -> Result<()> {
         println!("Nothing on this node yet. Run use or recommend to add a model.");
     }
     for h in &node.held {
-        let mark = if keep.contains(&h.id) { "*" } else { " " };
+        let mark = if keep.covers(h) { "*" } else { " " };
         println!(
             "{mark} {:<48} {:>10}  {} verified  {}  {}",
             h.repo,
@@ -251,13 +261,15 @@ pub fn holdings(client: &Registry, in_use: &Path) -> Result<()> {
     if node.hidden > 0 {
         println!("{} more not shown.", node.hidden);
     }
-    if !keep.is_empty() {
+    if !keep.entries.is_empty() {
         println!("* in use on this machine. use and unuse change this list.");
     }
     Ok(())
 }
 
-pub fn withdraw(client: &Registry, id: &str) -> Result<()> {
+/// Tell the registry this key deleted its copy. With `min_others`, the
+/// registry keeps the copy unless that many other keys still hold one.
+pub fn withdraw(client: &Registry, id: &str, min_others: Option<u32>) -> Result<()> {
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
     struct Ack {
@@ -266,7 +278,11 @@ pub fn withdraw(client: &Registry, id: &str) -> Result<()> {
     if !valid_id(id) {
         return Err("Check the snapshot UUID.");
     }
-    let response = client.post("/api/backups/withdraw", &json!({"snapshot_id":id}))?;
+    let body = match min_others {
+        Some(n) => json!({ "snapshot_id": id, "min_others": n }),
+        None => json!({ "snapshot_id": id }),
+    };
+    let response = client.post("/api/backups/withdraw", &body)?;
     if response.status().as_u16() != 200 {
         return Err(read_error(response));
     }
@@ -299,8 +315,12 @@ impl InUse {
         }
         Ok(Self { entries })
     }
-    pub fn ids(&self) -> HashSet<String> {
-        self.entries.iter().map(|(id, _)| id.clone()).collect()
+    /// In use by snapshot or by repository, so a newer revision of a model in
+    /// use is protected too.
+    pub fn covers(&self, h: &Held) -> bool {
+        self.entries
+            .iter()
+            .any(|(id, repo)| *id == h.id || repo.eq_ignore_ascii_case(&h.repo))
     }
     fn save(&self, path: &Path) -> Result<()> {
         let dir = path
@@ -345,7 +365,12 @@ struct Target {
     total: u64,
     copies: u32,
     shareable: bool,
+    /// The registry still has checks to prove a new copy.
+    ready: bool,
 }
+
+/// The catalog search takes at most this many characters.
+const QUERY_MAX: usize = 96;
 
 fn find(client: &Registry, repo: &str) -> Result<Option<Target>> {
     #[derive(Deserialize)]
@@ -366,14 +391,17 @@ fn find(client: &Registry, repo: &str) -> Result<Option<Target>> {
         total_bytes: String,
         verified_backup_count: u32,
         files_missing_sha256: u32,
+        bank_ready: bool,
     }
+    // Long ids are searched by their start and matched exactly below.
+    let query = &repo[..repo.len().min(QUERY_MAX)];
     let mut cursor: Option<String> = None;
     for _ in 0..20 {
         let after = cursor
             .as_deref()
             .map(|c| format!("&cursor={c}"))
             .unwrap_or_default();
-        let page: Catalog = client.get(&format!("/api/models?q={repo}&limit=100{after}"))?;
+        let page: Catalog = client.get(&format!("/api/models?q={query}&limit=100{after}"))?;
         for model in page.models {
             // Hugging Face ids ignore case. Keep the registry's own spelling.
             if !model.hf_repo_id.eq_ignore_ascii_case(repo) {
@@ -396,6 +424,7 @@ fn find(client: &Registry, repo: &str) -> Result<Option<Target>> {
                 total: number(&pin.total_bytes)?,
                 copies: pin.verified_backup_count,
                 shareable: model.redistribution_allowed,
+                ready: pin.bank_ready,
             }));
         }
         match page.next_cursor {
@@ -413,6 +442,37 @@ fn confirm(question: &str) -> bool {
     let mut line = String::new();
     std::io::stdin().lock().read_line(&mut line).is_ok()
         && matches!(line.trim().to_ascii_lowercase().as_str(), "y" | "yes")
+}
+
+/// Reserve the model for this key. Without earlier drops a refused plan is
+/// fine: the copy still counts once checked. After drops it is a failure,
+/// because the registry gives one reason for several causes.
+fn plan(client: &Registry, id: &str, repo: &str, dropped: bool) -> Result<()> {
+    let plan = client.post("/api/assignments/reserve", &json!({ "snapshot_id": id }))?;
+    let status = plan.status().as_u16();
+    if status == 201 {
+        println!("Planned {repo} for this node for 48 hours.");
+        return Ok(());
+    }
+    match (status, problem_code(plan).as_str()) {
+        (409, "already_reserved") => {
+            println!("Already planned for this node.");
+            Ok(())
+        }
+        (409, "unavailable") if !dropped => {
+            println!(
+                "Not planned. Others may already plan it. Your copy still counts once checked."
+            );
+            Ok(())
+        }
+        (409, "unavailable") => Err(
+            "The registry would not plan it now. Others may plan it, or its checks ran out. Run use again later.",
+        ),
+        (401, _) => Err("Check registration, identity and system clock."),
+        (404, _) => Err("The registry no longer lists this snapshot. Run use again."),
+        (429, _) => Err("Request limit reached. Run use again later."),
+        _ => Err("Registry could not plan the model. Run use again later."),
+    }
 }
 
 pub struct UseOptions<'a> {
@@ -456,10 +516,20 @@ pub fn use_model(client: &Registry, o: UseOptions) -> Result<()> {
     }
     let needed = target.total - mine.map_or(0, |h| h.bytes.min(target.total));
     let free = node.capacity.saturating_sub(node.committed);
-    let keep = list.ids();
-    let drops = plan_drops(&node.held, &keep, &target.id, free, needed).ok_or(
+    let drops = plan_drops(&node.held, &list, &target.id, free, needed).ok_or(
         "Not enough room, and nothing else on this node is safe to drop. Raise your budget with capacity.",
     )?;
+    if !target.ready {
+        // No check is left to prove a new copy, so dropping others gains nothing.
+        if !drops.is_empty() {
+            return Err(
+                "The registry has no checks left to prove a new copy of this model. Nothing was dropped. Try again later.",
+            );
+        }
+        println!(
+            "The registry has no checks left to prove a new copy right now. It may not count until more are added."
+        );
+    }
     if drops.is_empty() {
         println!("Fits in your budget: {} free.", size(free));
     } else {
@@ -481,7 +551,8 @@ pub fn use_model(client: &Registry, o: UseOptions) -> Result<()> {
         }
         let mut done: Vec<&str> = Vec::new();
         for h in &drops {
-            if let Err(reason) = withdraw(client, &h.id) {
+            // The registry keeps the copy if racing drops left too few others.
+            if let Err(reason) = withdraw(client, &h.id, Some(SAFE_OTHERS)) {
                 // Earlier drops already stopped counting. Say exactly where it stopped.
                 eprintln!("Could not drop {}: {reason}", h.repo);
                 if !done.is_empty() {
@@ -497,34 +568,14 @@ pub fn use_model(client: &Registry, o: UseOptions) -> Result<()> {
             );
         }
     }
-    if target.copies < SAFE_OTHERS && !mine.is_some_and(|h| h.planned) {
-        let plan = client.post(
-            "/api/assignments/reserve",
-            &json!({"snapshot_id":target.id}),
-        )?;
-        match plan.status().as_u16() {
-            201 => println!("Planned {repo} for this node for 48 hours."),
-            status => {
-                let code = problem_code(plan);
-                match (status, code.as_str()) {
-                    (409, "unavailable") => println!(
-                        "Not planned: enough others already plan it. Your copy still counts once checked."
-                    ),
-                    (409, "already_reserved") => println!("Already planned for this node."),
-                    _ => {
-                        if !drops.is_empty() {
-                            eprintln!("Dropped copies stay dropped, but {repo} was not planned.");
-                        }
-                        return Err(match status {
-                            401 => "Check registration, identity and system clock.",
-                            404 => "The registry no longer lists this snapshot. Run use again.",
-                            429 => "Request limit reached. Run use again later.",
-                            _ => "Registry could not plan the model. Run use again later.",
-                        });
-                    }
-                }
-            }
+    if target.copies < SAFE_OTHERS
+        && !mine.is_some_and(|h| h.planned)
+        && let Err(reason) = plan(client, &target.id, repo, !drops.is_empty())
+    {
+        if !drops.is_empty() {
+            eprintln!("Dropped copies stay dropped, but {repo} was not planned.");
         }
+        return Err(reason);
     }
     list.add(&target.id, repo)?;
     list.save(o.in_use)?;
@@ -563,6 +614,16 @@ mod tests {
             complete: true,
             current: true,
             planned: false,
+            open_check: false,
+        }
+    }
+
+    fn in_use(entries: &[(&str, &str)]) -> InUse {
+        InUse {
+            entries: entries
+                .iter()
+                .map(|(id, repo)| (id.to_string(), repo.to_string()))
+                .collect(),
         }
     }
 
@@ -574,7 +635,7 @@ mod tests {
             held(3, 90, 3),
             held(4, 40, 5),
         ];
-        let keep = HashSet::new();
+        let keep = in_use(&[]);
         let picked = plan_drops(&list, &keep, "x", 10, 45).unwrap();
         assert_eq!(picked, vec![&list[1], &list[3]]);
         assert!(plan_drops(&list, &keep, "x", 10, 5).unwrap().is_empty());
@@ -585,17 +646,25 @@ mod tests {
 
     #[test]
     fn never_drops_kept_planned_partial_old_or_target_copies() {
-        let mut list = vec![held(1, 10, 9); 5];
+        let mut list = vec![held(1, 10, 9); 7];
         for (i, h) in list.iter_mut().enumerate() {
             h.id = format!("00000000-0000-4000-8000-00000000000{i}");
+            h.repo = format!("org/m{i}");
         }
         list[1].planned = true;
         list[2].complete = false;
         list[3].current = false;
-        let keep = HashSet::from([list[4].id.clone()]);
+        list[6].open_check = true;
+        // In use by an older snapshot id still protects the model's current copy.
+        let keep = in_use(&[
+            (&list[4].id, "org/elsewhere"),
+            ("00000000-0000-4000-8000-000000000099", "ORG/M5"),
+        ]);
         assert!(plan_drops(&list, &keep, &list[0].id.clone(), 0, 1).is_none());
         assert_eq!(status(&list[3], &keep), "old revision");
         assert_eq!(status(&list[4], &keep), "in use");
+        assert_eq!(status(&list[5], &keep), "in use");
+        assert_eq!(status(&list[6], &keep), "checking");
     }
 
     #[test]
@@ -627,7 +696,7 @@ mod tests {
         list.save(&path).unwrap();
         let again = InUse::load(&path).unwrap();
         assert_eq!(again.entries.len(), 1);
-        assert!(again.ids().contains("00000000-0000-4000-8000-000000000002"));
+        assert_eq!(again.entries[0].0, "00000000-0000-4000-8000-000000000002");
         std::fs::write(&path, "nope org/a\n").unwrap();
         assert!(InUse::load(&path).is_err());
     }

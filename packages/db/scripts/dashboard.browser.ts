@@ -530,7 +530,7 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
         await page.goto(origin+"/models/Qwen/Qwen2.5-72B");
         await page.locator(".files li").first().waitFor();
         assert.equal(await page.locator("h1").textContent(),"Qwen2.5-72B");
-        assert.equal(await page.locator(".keep code").textContent(),"weight-index use Qwen/Qwen2.5-72B");
+        assert.equal(await page.locator(".keep code").textContent(),"weight-index use Qwen/Qwen2.5-72B --registry "+origin);
         assert.deepEqual(await page.locator(".facts dt").allTextContents(),["Commit","Sealed","Checksums"]);
         assert.ok((await page.locator(".files li").count())<=3);
         // Keep a copy opens the full instructions for this revision.

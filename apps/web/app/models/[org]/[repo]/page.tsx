@@ -4,7 +4,7 @@ import {useParams} from "next/navigation";
 import {useEffect,useRef,useState,type CSSProperties} from "react";
 import {ArrowLeft} from "lucide-react";
 import {bytes,family,manifest,useCatalog,useRead,type Model} from "../../../registry";
-import {CopyValue,Details,Guide,Modal} from "../../../panels";
+import {CopyValue,Details,Guide,Modal,registryOrigin} from "../../../panels";
 import {Activity} from "../../../activity";
 import {Publisher,tint} from "../../../marks";
 import {CoverageRing,licenseName} from "../../../model-ui";
@@ -53,7 +53,8 @@ export default function ModelPage(){
             <span className={pin.eligible?"shareable":undefined}>{licenseName(pin.license_name)}{pin.eligible?" · shareable":""}</span></p>
           <div className="keep">
             <button className="action" onClick={()=>show("copy")}>Keep a copy</button>
-            <CopyValue label="use command" text={"weight-index use "+pin.repo}/>
+            {/* Only rendered after the client loads the catalog, so location exists. */}
+            <CopyValue label="use command" text={"weight-index use "+pin.repo+(registryOrigin()?" --registry "+registryOrigin():"")}/>
           </div>
           <div className="spots" role="img" aria-label={copies+" of 3 verified copies"}>
             {[0,1,2].map(i=><span key={i} className={copies>i?"held":undefined}/>)}

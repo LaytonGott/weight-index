@@ -40,7 +40,7 @@ export function CopyValue({ text, label = "command" }: { text: string, label?: s
 }
 
 // Shell arguments below are restricted to validated repo IDs, hashes, UUIDs and numeric budgets.
-function registryOrigin() {
+export function registryOrigin() {
   const origin = location.origin;
   return /^(https:\/\/[a-z0-9.-]+|http:\/\/(127\.0\.0\.1|localhost))(:[0-9]+)?$/.test(origin)
     ? origin : null;

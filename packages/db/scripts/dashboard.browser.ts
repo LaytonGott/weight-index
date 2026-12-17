@@ -152,11 +152,20 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
           if (new URL(r.url()).origin !== origin || r.method() !== "GET") problems.push("unexpected request");
         });
         const button = (name:string) => page.getByRole("button",{name,exact:true});
+        const model = (name:string) => page.getByRole("link",{name,exact:true});
         const dialog = page.getByRole("dialog");
         async function capture(name: string) {
           if (process.env.UI_CAPTURE === "1") await page.screenshot({path:join(web,`.next/${name}.png`)});
         }
         const text = (value:string) => page.getByText(value,{exact:true}).waitFor();
+        const list = async () => { await page.goto(origin); await model("Shared, Example/Shared").waitFor(); };
+        // Every step for one revision: its model page, Keep a copy, then All steps and files.
+        async function details(repo:string) {
+          await page.goto(origin+"/models/"+repo);
+          await button("Keep a copy").click();
+          await button("All steps and files").click();
+          await dialog.locator("#panel-title").waitFor();
+        }
         const lock = await pg.pool.connect();
         try {
           await lock.query("BEGIN");
@@ -174,7 +183,7 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
         await pg.pool.query("GRANT SELECT ON models TO weight_index_app");
         const contributor=await seed(pg,origin);
         await button("Try again").click();
-        await button("Shared, Example/Shared").waitFor();
+        await model("Shared, Example/Shared").waitFor();
         await page.getByRole("button",{name:/Refresh registry/}).click();
         await text("4 verified backups");
         assert.deepEqual(await page.locator(".network li").allTextContents(),
@@ -184,7 +193,7 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
         // All, Needs copies (fewer than 3 verified), Shareable (MIT and Apache fixtures).
         assert.deepEqual(await page.locator(".filters span").allTextContents(),["4","3","3"]);
         await text("4 models · 16.4 KB total");
-        await button("Shared, Example/Shared").waitFor();
+        await model("Shared, Example/Shared").waitFor();
         assert.equal(await page.locator("tbody tr").count(),4);
         assert.equal(await page.locator("tr").filter({hasText:"Shared"}).locator(".seeds").innerText(),"1 seeder");
         // Seeders only show for shareable models that have at least one.
@@ -238,23 +247,42 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
         await page.keyboard.press("Tab");
         await focused("Shareable");
         await page.keyboard.press("Space");
-        await button("Restricted, Example/Restricted").waitFor({state:"detached"});
-        await button("Shared, Example/Shared").waitFor();
+        await model("Restricted, Example/Restricted").waitFor({state:"detached"});
+        await model("Shared, Example/Shared").waitFor();
         assert.equal(await page.locator("tbody tr").count(),3);
-        const row = button("Shared, Example/Shared");
+        const row = model("Shared, Example/Shared");
         await sort.selectOption("most");
-        assert.equal(await page.locator("tbody tr .identity button").first().textContent(),"Shared");
+        assert.equal(await page.locator("tbody tr .identity a.open").first().textContent(),"Shared");
         await button("Shareable").focus();
         await page.keyboard.press("Tab");
-        await focused("Shared, Example/Shared");
+        assert.ok(await row.evaluate(el => el === document.activeElement));
+        // Tapping a model opens its page, not a dialog.
         await page.keyboard.press("Enter");
+        await page.waitForURL(/\/models\/Example\/Shared$/);
+        await button("Keep a copy").click();
         await dialog.waitFor();
+        assert.equal(await dialog.locator("#panel-title").textContent(),"Keep a copy");
+        await button("Copy keep command").click();
+        assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),"weight-index use Example/Shared --registry "+origin);
+        for (const bad of ["0","1e5"]) {
+          await dialog.getByLabel(/Space to offer/).fill(bad);
+          assert.equal(await button("Copy setup commands").count(),0);
+        }
+        await dialog.getByLabel(/Space to offer/).fill("75");
+        await button("Copy setup commands").click();
+        assert.equal((await page.evaluate(()=>navigator.clipboard.readText())).replaceAll("\r\n","\n"),
+          "weight-index init\nweight-index register --registry "+origin+" --bytes 75000000000");
+        assert.doesNotMatch(await dialog.innerText(),/will not count yet/);
+        assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth));
+        await capture("keep");
+        await button("All steps and files").click();
+        await dialog.getByText("Verify your copy").waitFor();
         const checksum = sha(Buffer.alloc(4096,7));
         const file = dialog.locator(".manifest summary").first();
         await file.waitFor();
         assert.equal(await dialog.locator("code:visible").count(),4);
         await capture("details");
-        await focused("Close");
+        assert.ok(await dialog.locator("#panel-title").evaluate(el => el === document.activeElement));
         await page.keyboard.press("Tab");
         await focused("Copy pull command");
         await page.keyboard.press("Enter");
@@ -303,14 +331,13 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
         assert.doesNotMatch(await page.content(),/magnet:\?|bt_v2_infohash|expected_digest|ed25519_public_key/);
         await page.keyboard.press("Escape");
         await dialog.waitFor({state:"detached"});
-        assert.ok(await row.evaluate(el => document.activeElement === el));
-        await button("All").click();
-        await button("Restricted, Example/Restricted").click();
+        assert.ok(await button("Keep a copy").evaluate(el => document.activeElement === el));
+        await details("Example/Restricted");
         await text("Verification only. Direct mirrors disabled by model license.");
         assert.equal(await button("Copy pull command").count(),0);
         assert.equal(await button("Copy magnet").count(),0);
         await button("Close").click();
-        await button("Unpublished, Lab/Unpublished").click();
+        await details("Lab/Unpublished");
         assert.equal(await button("Copy magnet").count(),0);
         await text("Waiting for 6 trusted checksums.");
         assert.equal(await button("Copy verification commands").count(),0);
@@ -326,27 +353,29 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
         assert.ok(await dialog.locator("#files").evaluate(el => el===document.activeElement));
         assert.equal(await dialog.locator("li").count(),2);
         await button("Close").click();
+        await list();
         await page.setViewportSize({width:320,height:800});
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
         await capture("finder-320");
-        await button("Shared, Example/Shared").click();
+        await details("Example/Shared");
         await dialog.getByText("Revision details").click();
         await button("Copy repository").click();
         assert.equal(await page.evaluate(() => navigator.clipboard.readText()),"Example/Shared");
         await page.evaluate(() => navigator.clipboard.writeText("untouched"));
         await page.setViewportSize({width:1280,height:720});
         await button("Close").click();
+        await list();
         await search.fill("bad input");
         await text("Use a publisher or model ID without spaces.");
         await search.fill("notfound");
         await page.getByText("No matching models").waitFor();
         await button("Clear filters").click();
         await search.fill("restricted");
-        await button("Restricted, Example/Restricted").waitFor();
-        await button("Unpublished, Lab/Unpublished").waitFor({state:"detached"});
+        await model("Restricted, Example/Restricted").waitFor();
+        await model("Unpublished, Lab/Unpublished").waitFor({state:"detached"});
         assert.equal(await page.locator("tbody tr").count(),1);
         await button("Clear search").click();
-        await button("Unpublished, Lab/Unpublished").waitFor();
+        await model("Unpublished, Lab/Unpublished").waitFor();
         for (const width of [390,320]) {
           await page.setViewportSize({width,height:800});
           const fits = () => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
@@ -368,7 +397,7 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
           assert.ok((await dialog.innerText()).includes("register --registry "+origin+" --bytes"));
           assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth));
           await button("Close").click();
-          await button("Shared, Example/Shared").click();
+          await details("Example/Shared");
           await text("Verification only. Direct mirrors disabled by model license.");
           await capture("details-"+width);
           assert.equal(await dialog.locator(".segments").evaluate(el => el.getBoundingClientRect().width),28);
@@ -381,6 +410,7 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
           assert.ok(await dialog.locator(".panel-body").evaluate(el => el.scrollWidth <= el.clientWidth));
           assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth));
           await button("Close").click();
+          await list();
         }
         const refresh = page.getByRole("button",{name:/Refresh registry/});
         // Restore policy, then replace the pin while its dialog is open.
@@ -390,7 +420,7 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
         await page.locator("tr").filter({hasText:"Shared"}).locator(".download").waitFor();
         assert.equal(await page.locator("tr").filter({hasText:"Shared"}).locator(".seeds").count(),0);
         assert.ok(await refresh.evaluate(el => el===document.activeElement));
-        await row.click();
+        await details("Example/Shared");
         await file.click();
         await text(checksum);
         const repo = "Example/Shared";
@@ -402,18 +432,21 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
         await text("No BitTorrent magnet available.");
         assert.equal(await page.evaluate(() => navigator.clipboard.readText()),"untouched");
         await button("Close").click();
-        await row.click();
+        // Reopened without a reload, the page still holds the replaced pin.
+        await button("Keep a copy").click();
+        await button("All steps and files").click();
         await page.getByText("Manifest unavailable.").waitFor();
         await button("Close").click();
-        await refresh.click();
+        await list();
         await text("3 verified backups");
-        await row.click();
+        await details("Example/Shared");
         await dialog.getByText("Revision details").click();
         await text("c".repeat(40));
         await file.click();
         await text(sha(Buffer.from("x")));
         assert.equal(await button("Copy magnet").count(),0);
         await button("Close").click();
+        await list();
         for (let i=0; i<7; i++) {
           const repo = "Page/Model-" + i;
           const content = Buffer.alloc(2+i,7);
@@ -424,7 +457,7 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
         }
         await page.getByRole("button",{name:/Refresh registry/}).click();
         await button("Next").waitFor();
-        const rows = page.locator("tbody tr .identity button");
+        const rows = page.locator("tbody tr .identity a.open");
         const first = await rows.allTextContents();
         assert.equal(first.length,10);
         await rows.last().focus();
@@ -462,9 +495,9 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
         await sort.selectOption("most");
         assert.equal(await rows.first().textContent(),"Restricted");
         await page.locator("tbody tr").first().click({position:{x:16,y:16}});
-        await dialog.getByText("Revision details").click();
-        await text("Example/Restricted");
-        await button("Close").click();
+        await page.waitForURL(/\/models\/Example\/Restricted$/);
+        assert.equal(await page.locator("h1").textContent(),"Restricted");
+        await list();
         // Synthetic sizes make the ten logo cases sort together. Only the one-byte fixture has a trusted digest.
         const samples = [
           ["deepseek-ai/DeepSeek-V3-Base","deepseek-color", 670, "deepseek"],
@@ -488,19 +521,19 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
           }));
         }
         await search.fill("google");
-        await button("Other, google-other/Other").waitFor();
+        await model("Other, google-other/Other").waitFor();
         assert.equal(await page.locator("tbody tr").count(),2);
         assert.equal(await page.locator("tr").filter({hasText:"google-other"}).locator(".avatar img").count(),0);
         assert.equal(await page.locator("tr").filter({hasText:"gemma-2-27b"}).locator(".avatar img").count(),1);
         await search.fill("Mixtral");
-        await button("Mixtral-8x22B-v0.1, mistralai/Mixtral-8x22B-v0.1").waitFor();
+        await model("Mixtral-8x22B-v0.1, mistralai/Mixtral-8x22B-v0.1").waitFor();
         await search.fill("");
         await button("Refresh registry").click();
         await button("Next").waitFor();
         await sort.selectOption("largest");
         for (const [repo,logo] of samples) {
           if (!logo) continue;
-          const row = page.getByRole("row").filter({has:button(repo.split("/")[1] + ", " + repo)});
+          const row = page.getByRole("row").filter({has:model(repo.split("/")[1] + ", " + repo)});
           const image = row.locator(".avatar img");
           assert.equal(await image.getAttribute("src"), "/logos/" + logo + ".svg");
           await image.evaluate(async el => { await (el as HTMLImageElement).decode(); });
@@ -518,7 +551,7 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
         }
         for (const width of [1440,390,320]) {
           await page.setViewportSize({width,height:850});
-          await button("LFM3-1.7B, LiquidAI/LFM3-1.7B").click();
+          await details("LiquidAI/LFM3-1.7B");
           await file.waitFor();
           await dialog.locator(".avatar img").evaluate(el => (el as HTMLImageElement).decode());
           assert.equal(await dialog.locator(".avatar img").getAttribute("src"),"/logos/liquid.svg");
@@ -533,8 +566,11 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
         assert.equal(await page.locator(".keep code").textContent(),"weight-index use Qwen/Qwen2.5-72B --registry "+origin);
         assert.deepEqual(await page.locator(".facts dt").allTextContents(),["Commit","Sealed","Checksums"]);
         assert.ok((await page.locator(".files li").count())<=3);
-        // Keep a copy opens the full instructions for this revision.
+        // Keep a copy opens the short steps. Unchecked files say the copy will not count yet.
         await button("Keep a copy").click();
+        assert.equal(await dialog.locator("#panel-title").textContent(),"Keep a copy");
+        await dialog.getByText(/will not count yet/).waitFor();
+        await button("All steps and files").click();
         await dialog.getByText("Verify your copy").waitFor();
         await button("Close").click();
         for (const width of [1440,390,320]) {

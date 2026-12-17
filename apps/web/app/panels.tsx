@@ -290,3 +290,42 @@ export function Details({ pin }: { pin: Model }) {
     </div>
   </>;
 }
+
+// The short path: install, set up once, then one use command. Everything else sits behind "All steps and files".
+export function KeepCopy({ pin, more }: { pin: Model, more: () => void }) {
+  const origin = registryOrigin();
+  const minimum = (BigInt(pin.total_bytes) + 999999999n) / 1000000000n;
+  const [space, setSpace] = useState(String(minimum));
+  const budget = /^[1-9]\d{0,6}$/.test(space) ? BigInt(space) : 0n;
+  const valid = budget >= minimum && budget <= 9007199n;
+  return <>
+    <div className="model-title">
+      <Publisher repo={pin.repo}/>
+      <div>
+        <h2 tabIndex={-1} id="panel-title">Keep a copy</h2>
+        <p><bdi>{pin.title}</bdi> &middot; {bytes(pin.total_bytes)}</p>
+      </div>
+    </div>
+    <p>Store it on your own drive. Your files never leave your computer. The registry only checks that you still have them.</p>
+    {!origin ? <p>Open the registry over HTTPS to get the commands.</p> : <>
+      <h3>1. Install the tool</h3>
+      <h4>macOS or Linux</h4>
+      <CopyValue text={"curl -fsSL " + origin + "/install.sh | sh"} label="shell installer"/>
+      <h4>Windows PowerShell</h4>
+      <CopyValue text={"Invoke-RestMethod " + origin + "/install.ps1 | Invoke-Expression"} label="PowerShell installer"/>
+      <h3>2. Set up once</h3>
+      <p>Makes your private key and says how much space you offer. Already set up? Skip this.</p>
+      <label className="budget">Space to offer <input inputMode="numeric" value={space} maxLength={7}
+        aria-invalid={!valid} onChange={e => setSpace(e.target.value)}/> GB</label>
+      {valid ? <CopyValue label="setup commands"
+        text={"weight-index init\nweight-index register --registry " + origin + " --bytes " + budget * 1000000000n}/> :
+        <p role="alert">{minimum > 9007199n ? "This model is larger than one node can offer." : "Enter a whole number from " + minimum + " to 9,007,199 GB."}</p>}
+      <h3>3. Keep this model</h3>
+      <p>Checks your space, then shows the download and the check that makes your copy count.</p>
+      <CopyValue label="keep command" text={"weight-index use " + pin.repo + " --registry " + origin}/>
+      {(pin.files_missing_sha256 > 0 || !pin.bank_ready) &&
+        <p role="status">Your copy will not count yet. The registry is still waiting for checksums or new checks for this model.</p>}
+    </>}
+    <button className="secondary" onClick={more}>All steps and files <ChevronRight size={15} aria-hidden="true"/></button>
+  </>;
+}

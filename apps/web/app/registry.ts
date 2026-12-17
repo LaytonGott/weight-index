@@ -60,7 +60,7 @@ export const catalog = response.transform(page => ({
     const eligible=m.redistribution_allowed && snap.license_type===m.license_type &&
       !!license_name && licenses.get(snap.license_type)===license_name.toLowerCase();
     return {kv:m.kv_bytes,context:m.max_context,format:m.format,variant:m.variant_type,downloads:m.downloads,vram:m.vram_gb_estimate,eligible, mirrors:eligible?snap.mirrors??[]:[], id, hf_commit_sha, file_count, files_missing_sha256, bank_ready, verified_backup_count,
-      license_name, total_bytes, seeders: retrieval(m) ? active_seeders : undefined,
+      license_name, total_bytes, sealed: snap.sealed_at, seeders: retrieval(m) ? active_seeders : undefined,
       repo: m.hf_repo_id, title: m.display_name, publisher: m.publisher, risk: m.risk };
   }),
 }));
@@ -147,20 +147,6 @@ export function family(title:string){
     .replace(/(?:[-_.](?:gguf|uncensored|abliterated(?:-v?\d+)?|heretic|instruct|base|chat|it|bf16|fp8|unfiltered|qat))+$/,"");
   return name.replace(/^meta-llama-/,"llama-") || title.toLowerCase();
 }
-export async function allFiles(m:Model,signal:AbortSignal){
-  let cursor:string|null=null;
-  const files:z.output<typeof manifest>["files"]=[];
-  do{
-    const page:z.output<typeof manifest>=await read("/api/manifest?snapshot_id="+m.id+"&limit=100"+(cursor?"&cursor="+cursor:""),manifest,signal);
-    if(page.snapshot_id!==m.id||page.hf_repo_id!==m.repo||page.hf_commit_sha!==m.hf_commit_sha||
-      (page.next_cursor&&(!page.files.length||page.next_cursor<=(cursor??""))))throw Error("Revision changed");
-    files.push(...page.files);
-    cursor=page.next_cursor;
-  }while(cursor&&files.length<m.file_count);
-  if(cursor||files.length!==m.file_count)throw Error("Incomplete files");
-  return files;
-}
-
 const hex=(data:ArrayBuffer)=>Array.from(new Uint8Array(data),b=>b.toString(16).padStart(2,"0")).join("");
 export async function submitRepo(repo:string){
   const id=await crypto.subtle.generateKey("Ed25519",false,["sign","verify"]) as CryptoKeyPair;

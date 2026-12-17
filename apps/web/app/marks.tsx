@@ -8,6 +8,17 @@ const logos = new Map([
   ["mistralai", "mistral-color"],
   ["liquidai", "liquid"],
   ["google", "google-color"],
+  ["allenai", "ai2-color"],
+  ["zai-org", "zai"],
+  ["moonshotai", "moonshot"],
+  ["nvidia", "nvidia-color"],
+  ["microsoft", "microsoft-color"],
+  ["stabilityai", "stability-color"],
+  ["black-forest-labs", "bfl"],
+  ["openai", "openai"],
+  ["unsloth", "unsloth-color"],
+  ["minimaxai", "minimax-color"],
+  ["nousresearch", "nousresearch"],
 ]);
 
 // Each mark's main color, used for the soft glow behind its rows and model page.
@@ -19,6 +30,17 @@ const tints = new Map([
   ["liquid", "#55555f"],
   ["google-color", "#4285f4"],
   ["gemma-color", "#446eff"],
+  ["ai2-color", "#f0529c"],
+  ["zai", "#55555f"],
+  ["moonshot", "#55555f"],
+  ["nvidia-color", "#74b71b"],
+  ["microsoft-color", "#00a4ef"],
+  ["stability-color", "#9d39ff"],
+  ["bfl", "#55555f"],
+  ["openai", "#55555f"],
+  ["unsloth-color", "#16b88a"],
+  ["minimax-color", "#e2167e"],
+  ["nousresearch", "#55555f"],
 ]);
 
 function mark(repo: string) {

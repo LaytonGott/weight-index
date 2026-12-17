@@ -528,12 +528,25 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
           await button("Close").click();
         }
         await page.goto(origin+"/models/Qwen/Qwen2.5-72B");
-        await page.getByText("GPU memory by context").waitFor();
-        await page.getByText("Q4_K_M",{exact:false}).first().waitFor();
-        assert.equal(await page.locator(".memory tbody tr").count(),4);
-        assert.deepEqual(await page.locator(".memory th:visible").allTextContents(),["Weights","4K","8K","32K"]);
-        await capture("model-page");
-        assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+        await page.locator(".files li").first().waitFor();
+        assert.equal(await page.locator("h1").textContent(),"Qwen2.5-72B");
+        assert.equal(await page.locator(".keep code").textContent(),"weight-index use Qwen/Qwen2.5-72B");
+        assert.deepEqual(await page.locator(".facts dt").allTextContents(),["Commit","Sealed","Checksums"]);
+        assert.ok((await page.locator(".files li").count())<=3);
+        // Keep a copy opens the full instructions for this revision.
+        await button("Keep a copy").click();
+        await dialog.getByText("Verify your copy").waitFor();
+        await button("Close").click();
+        for (const width of [1440,390,320]) {
+          await page.setViewportSize({width,height:850});
+          await capture("model-page-"+width);
+          assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),`Overflow at ${width}px`);
+        }
+        // A search from a model page carries over to the list.
+        await page.getByLabel("Search models").fill("Qwen");
+        await page.getByLabel("Search models").press("Enter");
+        await page.waitForURL(/\/\?q=Qwen$/);
+        assert.equal(await page.getByLabel("Search models").inputValue(),"Qwen");
         assert.deepEqual(problems,[]);
         const form=await browser.newPage();
         form.setDefaultTimeout(10000);

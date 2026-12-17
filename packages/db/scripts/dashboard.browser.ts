@@ -578,6 +578,28 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
           await capture("model-page-"+width);
           assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),`Overflow at ${width}px`);
         }
+        // Show all lists only the revision's files, each with its checksum and download.
+        await page.goto(origin+"/models/Lab/Unpublished");
+        await button("Show all").click();
+        await dialog.waitFor();
+        assert.equal(await dialog.locator("#panel-title").textContent(),"Files");
+        await dialog.locator(".file-list li").first().waitFor();
+        assert.equal(await dialog.locator(".file-list li").count(),7);
+        assert.deepEqual(await dialog.locator(".file-list bdi").allTextContents(),
+          [...Array.from({length:6},(_,i)=>"config-"+i),"fixture.bin"]);
+        assert.equal(await dialog.getByText("Pending",{exact:true}).count(),6);
+        assert.equal(await dialog.locator(".file-pages").count(),0);
+        assert.doesNotMatch(await dialog.innerText(),/weight-index|Verify your copy/);
+        await button("Copy SHA-256 of fixture.bin").click();
+        assert.equal(await page.evaluate(() => navigator.clipboard.readText()),checksum);
+        assert.equal(await dialog.getByRole("link",{name:"Download fixture.bin",exact:true}).getAttribute("href"),
+          "https://huggingface.co/Lab/Unpublished/resolve/"+"b".repeat(40)+"/fixture.bin?download=true");
+        for (const width of [1440,390,320]) {
+          await page.setViewportSize({width,height:850});
+          await capture("files-"+width);
+          assert.ok(await dialog.locator(".panel-body").evaluate(el => el.scrollWidth <= el.clientWidth),`Files overflow at ${width}px`);
+        }
+        await button("Close").click();
         // A search from a model page carries over to the list.
         await page.getByLabel("Search models").fill("Qwen");
         await page.getByLabel("Search models").press("Enter");

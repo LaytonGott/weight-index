@@ -4,7 +4,7 @@ import {useParams} from "next/navigation";
 import {useEffect,useRef,useState,type CSSProperties} from "react";
 import {ArrowLeft} from "lucide-react";
 import {bytes,family,manifest,useCatalog,useRead,type Model} from "../../../registry";
-import {CopyValue,Details,Guide,KeepCopy,Modal,registryOrigin} from "../../../panels";
+import {AllFiles,CopyValue,Details,Guide,KeepCopy,Modal,registryOrigin} from "../../../panels";
 import {Activity} from "../../../activity";
 import {Publisher,tint} from "../../../marks";
 import {CoverageRing,licenseName} from "../../../model-ui";
@@ -36,7 +36,6 @@ export default function ModelPage(){
   const variants=pin?catalog?.data?.filter(m=>m.id!==pin.id&&family(m.title)===family(pin.title))
     .sort((a,b)=>b.downloads-a.downloads)??[]:[];
   useEffect(()=>{
-    if(panel==="files")document.getElementById("files")?.scrollIntoView({block:"start"});
     // Switching from Keep a copy to all steps removes the focused button, so move focus to the new title.
     if(panel==="details")document.getElementById("panel-title")?.focus();
   },[panel]);
@@ -94,7 +93,7 @@ export default function ModelPage(){
     </main>
     {panel&&<Modal close={()=>show(undefined)}>
       {panel==="activity"?<Activity/>:panel==="guide"||panel==="join"?<Guide join={panel==="join"}/>:
-        !pin?null:panel==="copy"?<KeepCopy pin={pin} more={()=>show("details")}/>:<Details key={panel} pin={pin}/>}
+        !pin?null:panel==="copy"?<KeepCopy pin={pin} more={()=>show("details")}/>:panel==="files"?<AllFiles pin={pin}/>:<Details pin={pin}/>}
     </Modal>}
   </>;
 }

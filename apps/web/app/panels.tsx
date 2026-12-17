@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { ArrowLeft, ArrowRight, Check, ChevronRight, Copy, File, Magnet, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, ChevronRight, Copy, Download, File, Magnet, X } from "lucide-react";
 import { CoverageRing, licenseName, risks } from "./model-ui";
 import { Publisher } from "./marks";
-import { bytes, freshMagnet, manifest, useRead, type Model } from "./registry";
+import { bytes, freshMagnet, manifest, readManifest, useRead, type ManifestFile, type Model } from "./registry";
 
 export function Modal({ close, children }: { close: () => void, children: ReactNode }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -327,5 +327,56 @@ export function KeepCopy({ pin, more }: { pin: Model, more: () => void }) {
         <p role="status">Your copy will not count yet. The registry is still waiting for checksums or new checks for this model.</p>}
     </>}
     <button className="secondary" onClick={more}>All steps and files <ChevronRight size={15} aria-hidden="true"/></button>
+  </>;
+}
+
+function CopyHash({ path, hash }: { path: string, hash: string }) {
+  const [result, setResult] = useState("");
+  return <button className="icon" aria-label={"Copy SHA-256 of " + path} title={result || "Copy SHA-256"} onClick={async () => {
+    try { await navigator.clipboard.writeText(hash); setResult("Copied"); }
+    catch { setResult("Could not copy"); }
+  }}>{result === "Copied" ? <Check size={15}/> : <Copy size={15}/>}</button>;
+}
+
+// Show all: every file of the pinned revision, sorted by name, 50 to a page.
+export function AllFiles({ pin }: { pin: Model }) {
+  const [files, setFiles] = useState<ManifestFile[] | "error">();
+  const [version, setVersion] = useState(0);
+  const [page, setPage] = useState(0);
+  useEffect(() => {
+    const controller = new AbortController();
+    setFiles(undefined);
+    readManifest(pin, controller.signal).then(list => setFiles(list.length ? list : "error"),
+      () => { if (!controller.signal.aborted) setFiles("error"); });
+    return () => controller.abort();
+  }, [pin, version]);
+  const start = page * 50;
+  const shown = Array.isArray(files) ? files.slice(start, start + 50) : [];
+  const move = (next: number) => { document.getElementById("panel-title")?.focus(); setPage(next); };
+  return <>
+    <div className="model-title">
+      <Publisher repo={pin.repo}/>
+      <div>
+        <h2 tabIndex={-1} id="panel-title">Files</h2>
+        <p><bdi>{pin.title}</bdi> &middot; {pin.file_count.toLocaleString("en-US")} files &middot; {bytes(pin.total_bytes)}</p>
+      </div>
+    </div>
+    {!files ? <p role="status">Loading files...</p> : files === "error" ?
+      <p role="alert">File list unavailable. <button className="secondary" onClick={() => setVersion(v => v + 1)}>Retry</button></p> : <>
+      <ul className="file-list">{shown.map(f => {
+        const link = f.sha256 ? direct(pin, f.path) : undefined;
+        return <li key={f.file_id}>
+          <bdi title={f.path}>{f.path}</bdi>
+          <span>{bytes(f.size_bytes)}</span>
+          {f.sha256 ? <CopyHash path={f.path} hash={f.sha256}/> : <em title="Checksum pending">Pending</em>}
+          {link ? <a className="icon" href={link} rel="noreferrer" aria-label={"Download " + f.path} title="Download from Hugging Face"><Download size={15}/></a> : <i/>}
+        </li>;
+      })}</ul>
+      {files.length > 50 && <div className="file-pages">
+        <span>{(start + 1).toLocaleString("en-US")}&ndash;{(start + shown.length).toLocaleString("en-US")} of {files.length.toLocaleString("en-US")}</span>
+        <button disabled={!page} onClick={() => move(page - 1)}>Previous</button>
+        <button disabled={start + 50 >= files.length} onClick={() => move(page + 1)}>Next</button>
+      </div>}
+    </>}
   </>;
 }

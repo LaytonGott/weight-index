@@ -3,6 +3,7 @@ mod client;
 mod discovery;
 mod identity;
 mod local;
+mod node;
 mod profile;
 mod pull;
 mod seeding;
@@ -95,6 +96,36 @@ enum Command {
         #[arg(long)]
         reservation: String,
     },
+    /// Show what this node holds, its verified copies and what is safe to drop.
+    Holdings {
+        #[arg(long)]
+        registry: String,
+    },
+    /// Tell the registry you deleted your copy. It stops counting at once.
+    Withdraw {
+        #[arg(long)]
+        registry: String,
+        #[arg(long)]
+        snapshot: String,
+    },
+    /// Make room for a model you want to run. Drops only copies at least three others keep.
+    Use {
+        #[arg(long)]
+        registry: String,
+        /// Hugging Face repository id, such as org/name.
+        repo: String,
+        /// Your node folder. Each model goes in its own subfolder.
+        #[arg(long)]
+        root: Option<PathBuf>,
+        /// Drop the listed copies without asking.
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Stop protecting a model you no longer run. It stays on the node.
+    Unuse {
+        /// Hugging Face repository id, such as org/name.
+        repo: String,
+    },
 }
 
 #[derive(Args)]
@@ -177,6 +208,36 @@ fn run(cli: Cli) -> Result<(), &'static str> {
             registry,
             reservation,
         } => return assignments::release(&Registry::new(&registry, &load()?)?, reservation),
+        Command::Holdings { registry } => {
+            return node::holdings(
+                &Registry::new(&registry, &load()?)?,
+                &key_path.with_extension("in-use"),
+            );
+        }
+        Command::Withdraw { registry, snapshot } => {
+            node::withdraw(&Registry::new(&registry, &load()?)?, &snapshot, None)?;
+            println!("Withdrawn. Delete the files now; this copy no longer counts.");
+            return Ok(());
+        }
+        Command::Use {
+            registry,
+            repo,
+            root,
+            yes,
+        } => {
+            let in_use = key_path.with_extension("in-use");
+            return node::use_model(
+                &Registry::new(&registry, &load()?)?,
+                node::UseOptions {
+                    repo: &repo,
+                    root: root.as_deref(),
+                    yes,
+                    in_use: &in_use,
+                    registry: &registry,
+                },
+            );
+        }
+        Command::Unuse { repo } => return node::unuse(&key_path.with_extension("in-use"), &repo),
         Command::Verify(options) => {
             let key = identity::load(&key_path).map_err(|_| "Cannot load private key.")?;
             return verify::run(options, &key);

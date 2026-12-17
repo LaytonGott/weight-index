@@ -6,6 +6,7 @@
   "exports": {
     "./auth": "./auth.ts",
     "./assignments": "./assignments.ts",
+    "./backups": "./backups.ts",
     "./api": "./api.ts",
     "./profiles": "./profiles.ts",
     "./mirrors": "./mirrors.ts",

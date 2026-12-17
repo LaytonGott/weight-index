@@ -72,6 +72,21 @@ weight-index release --registry http://127.0.0.1:3000 --reservation <reservation
 
 A reservation sets aside space in your declared budget for 48 hours. It does not allocate disk space, fetch files, grant redistribution rights or count as verification. Check the publisher's terms yourself. Run `recommend` again to see outstanding plans. Reducing capacity below the committed amount cancels outstanding reservations. You can also verify a copy without reserving it.
 
+## Run the models you use from your node
+
+Models you run can count as copies. When your budget is full, `use` frees room by dropping copies that at least three other keys also hold. It never offers your only copy, a copy with too few other holders, a planned model or a model you marked in use.
+
+```sh
+cargo run --locked -- holdings --registry http://127.0.0.1:3000
+cargo run --locked -- use --registry http://127.0.0.1:3000 --root <node-folder> <org/name>
+cargo run --locked -- unuse <org/name>
+cargo run --locked -- withdraw --registry http://127.0.0.1:3000 --snapshot <snapshot-uuid>
+```
+
+`use` shows the plan and asks before dropping anything. Each drop tells the registry first, so the copy stops counting at once. Then delete that folder yourself. The CLI never deletes or downloads files. It prints the `hf download` command for the exact commit and the `verify` command to run afterwards. Use `--local-dir` downloads: verification refuses links, so it cannot read the regular Hugging Face cache. The in-use list stays on your machine next to the key and is never sent.
+
+Run `withdraw` whenever you delete a copy outside `use`. Only checks issued after a withdrawal count that copy again. Seeding stays opt-in and license-gated as described below.
+
 ## Verify a local snapshot
 
 Use a registered key with enough capacity and a trusted registry. Choose a current snapshot UUID from `/api/models`. Put only that revision's files in a dedicated, read-only directory. Keep keys and personal files elsewhere. The CLI needs a trusted SHA-256 for every file and an available challenge for each nonempty file.

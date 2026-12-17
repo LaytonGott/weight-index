@@ -68,7 +68,7 @@ Defined in `packages/db/schema.ts`.
 | `write_receipts` | Short-lived, unique (public key, request nonce) entries with database acceptance times for replay defense and quotas, including registration. |
 | `seeding_leases` | One signed report per node and revision, bound to the published hash for one hour. |
 | `reservations` | One time-limited storage plan per node and exact snapshot. Only private assignment functions access plans. |
-| `node_backups` | A node's claim to hold one file, its verification state and its opt-in flag `is_seeding` (default false). |
+| `node_backups` | A node's claim to hold one file, its verification state, its opt-in flag `is_seeding` (default false) and nullable `withdrawn_at`. |
 | `verification_challenges` | Challenge bank and issued challenges, with trusted expected digest and outcome. |
 
 ### Snapshots and checksums
@@ -163,6 +163,8 @@ Never trusted as a reference: another node's answer, a majority of nodes, the ch
 - A `node_backups` row is **verified** when its latest issued challenge passed, it passed within the last 30 days, and it has no failure since.
 - A node counts toward a snapshot only if it has a verified backup of **every nonempty** file in that snapshot and there is at least one such file.
 - **Verified independent backup count** for a snapshot = number of distinct active Ed25519 identities meeting that bar. Distinct keys cannot prove distinct people or hardware.
+- A withdrawal ends a copy at once. Passes on challenges issued at or before `withdrawn_at` no longer count, reserve budget, allow pass reuse, or make the key a recent holder that holds back the renewal draw (in issuance, `bank_ready` and recommendations). Only a later challenge counts the copy again.
+- A withdrawal does not reset the renewal cooldown. Once a key has withdrawn a file, it gets at most three draws for that file in any 168 hours (a still-valid pass made after the withdrawal is reported as `recent_pass` first, since reusing it spends no draw), so withdraw and re-prove loops cannot use up a file's finite bank. A withdrawal closes the key's checks for that snapshot that already ran out and clears the copy's failure backoff, so a fresh copy is not penalized for the deleted one. The weekly cap still applies. Migration 0030 adds withdrawals.
 - Read counts from the `verified_backup_counts` view. It requires active nodes, claims and recent passes on the latest issued challenges. The claim status alone carries no authority. An open challenge disqualifies the file until it passes. Retire nodes instead of deleting them.
 - Restrict writes to challenge references and outcomes to trusted services. Runtime roles must never own tables or have DDL or TRUNCATE privileges.
 
@@ -251,6 +253,14 @@ Proof requests and plans use the same union of file IDs from live reservations, 
 ### POST /api/assignments/release
 
 Send only `reservation_id`. Success returns 200 with `released` equal to that ID. A foreign, expired or missing reservation returns `404 reservation_not_found`. A later booking gets a fresh ID, so a delayed release cannot cancel it.
+
+### POST /api/backups/list
+
+Sign `{}`, or `{"snapshot_id":"<uuid>"}` to also include that snapshot when the key holds or plans it. Success returns 200 with decimal strings `capacity_bytes` and `committed_bytes`, integer `total_holdings` and up to 200 `holdings`: the 100 most widely held and the 100 least held, plus the named snapshot (201 at most), sorted most widely held first. Each holding has `snapshot_id`, `hf_repo_id`, decimal strings `committed_bytes` and `total_bytes`, integer `verified_copies` (all active keys, including this one) and booleans `complete`, `current` (false when the model has no current commit), `planned` and `open_check` (an unexpired spot check is outstanding, so withdraw would return `409 challenge_open`). A holding is any snapshot with files in this key's committed budget. Responses are private and never cached. They never include other keys, nonces or digests.
+
+### POST /api/backups/withdraw
+
+Send `snapshot_id` when you deleted your copy. Optional `min_others` (integer 1 to 10) withdraws only while at least that many other active keys still hold a counted copy; otherwise it returns `409 too_few_copies` and changes nothing. Withdrawals of one snapshot run one at a time under a lock on the snapshot row, so racing keys cannot all pass the check. The database locks the node, ends its plan for that snapshot, marks its file claims withdrawn, clears its seeding opt-in and report, and stops counting the copy at once. Past proofs remain in the ledger. Success returns 200 with `withdrawn` equal to that ID, also when repeated. `404 backup_not_found` means the key has no claim or plan for the snapshot. `409 challenge_open` means an unexpired challenge for the snapshot is outstanding. Let it settle first, so no deleted copy can answer it. Both routes use the signed-write admission and size limits. Unknown, duplicate and escaped fields return `400 invalid_backup`.
 
 ### POST /api/challenges/request
 
@@ -377,6 +387,8 @@ The client discards magnet strings and infohashes after checking eligibility. On
 Verify each full file before spending a reference. Reject traversal, device aliases, links, duplicate file identities and changes to identity, size or change times. Unix opens each component relative to an open directory with no-follow. Windows checks reparse points and final handle names while holding directories open. Use a dedicated, stable tree controlled by the contributor. The CLI cannot guarantee atomic snapshots of a concurrently modified filesystem.
 
 Check the database deadline against the local clock before reading a sample. Send only the challenge ID and digest. Require a matching, positive server verdict. Pause 61 seconds between batches of 50 files to leave room under the write quota. Run 1 to 12 cycles, scheduling starts 192 to 624 hours apart by wall clock. Check time at least once per minute while awake. Unanswered challenges count as failures on expiry. Each cycle starts from a fresh pin check and full hash pass.
+
+`use` reads the public catalog and the key's own holdings, then picks drops locally. A copy qualifies only if it is complete, current, not planned, has no open check, is not on the local in-use list (by snapshot or by repository) and at least three other keys hold it. When the node holds more than its capacity, the overage counts toward the room it must free. It refuses to drop anything when the catalog says the target has no draws left (`bank_ready` false). It withdraws each drop with `min_others` 3, so racing clients cannot leave fewer than three other copies, before printing download and verify commands. If a withdrawal fails it stops, names the copies already dropped and does not plan the model. After drops, any failed plan, including `unavailable` and network errors, returns an error and says the dropped copies stay dropped. Without drops, `unavailable` and `already_reserved` are fine. Repository ids longer than the catalog's 96-character search are searched by their first 96 characters and matched exactly. Repository ids match without regard to case, and the registry's spelling is used. It never deletes, downloads or uploads files.
 
 ## Protocol testing
 

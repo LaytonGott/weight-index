@@ -6,7 +6,7 @@ import { family, bytes, stats, useCatalog, useRead, type Model, type Stats } fro
 import { Activity } from "./activity";
 import { CoverageRing, risks } from "./model-ui";
 import { hasMark, Publisher, tint } from "./marks";
-import { Details, Guide, Modal } from "./panels";
+import { Guide, Modal } from "./panels";
 import { TopBar } from "./top-bar";
 
 const views = {
@@ -42,18 +42,18 @@ function Network({ data }: { data?: Stats }) {
   </div>;
 }
 
-function Row({ model: m, open, siblings }: { siblings:number, model: Model, open: () => void }) {
+function Row({ model: m, siblings }: { siblings:number, model: Model }) {
   return <tr style={{ "--tint": tint(m.repo) } as CSSProperties}>
     <td><div className="identity">
       <Publisher repo={m.repo}/>
-      <div className="min-w-0"><button onClick={open} aria-label={m.title + ", " + m.repo}>{m.title}</button>
+      <div className="min-w-0"><a className="open" href={"/models/"+m.repo} aria-label={m.title + ", " + m.repo}>{m.title}</a>
         <span>{m.publisher} &middot; <span className="size-cell" title={m.total_bytes+" bytes"}>{bytes(m.total_bytes)}</span>
           {!!m.seeders && m.eligible && <span className="seeds">{format(m.seeders)} {m.seeders === 1 ? "seeder" : "seeders"}</span>}
           {siblings>1 && <> &middot; <a className="family-link" href={"/models/"+m.repo}>{siblings} variants</a></>}</span></div>
     </div></td>
     <td className="actions">
-      {m.eligible && <button className="download" aria-label={"Pull "+m.repo} title="Free to share" onClick={open}>
-        <Share size={15} aria-hidden="true"/></button>}
+      {m.eligible && <a className="download" href={"/models/"+m.repo} aria-label={"Keep a copy of "+m.repo} title="Free to share">
+        <Share size={15} aria-hidden="true"/></a>}
       <div className="copies" title={format(m.verified_backup_count)+" of 3 verified copies"}>
         <CoverageRing model={m} size={36}/>
         <span className="count" aria-hidden="true">{format(m.verified_backup_count)}</span>
@@ -75,8 +75,8 @@ function term(input: string) {
   return /^https:\/\/(?:www\.)?huggingface\.co\/([\w.-]+\/[\w.-]+)\/?(?:[?#].*)?$/.exec(value)?.[1] ?? value;
 }
 
-function Registry({ version, data, refresh, pending, select, input, setInput }: {
-  data?:Stats, pending:boolean, refresh:()=>void, version: number, select: (model: Model) => void,
+function Registry({ version, data, refresh, pending, input, setInput }: {
+  data?:Stats, pending:boolean, refresh:()=>void, version: number,
   input: string, setInput: (value: string) => void,
 }) {
   const [query, setQuery] = useState("");
@@ -157,7 +157,7 @@ function Registry({ version, data, refresh, pending, select, input, setInput }: 
             <th scope="col" aria-sort={copySort}>Verified copies</th>
           </tr></thead>
           <tbody>{ordered.slice(current * pageSize, (current + 1) * pageSize)
-            .map(m => <Row siblings={groups.get(family(m.title))??1} key={m.id} model={m} open={() => select(m)}/>)}</tbody>
+            .map(m => <Row siblings={groups.get(family(m.title))??1} key={m.id} model={m}/>)}</tbody>
         </table>
         <div className="summary">
           <span>{format(models?.length??0)} {models?.length===1?"model":"models"} &middot; {totalSize(models??[])} total{models&&models.length>ordered.length?" in "+ordered.length+" families":""}</span>
@@ -173,7 +173,7 @@ function Registry({ version, data, refresh, pending, select, input, setInput }: 
 }
 
 export default function Home() {
-  const [panel, show] = useState<"guide" | "join" | "activity" | Model>();
+  const [panel, show] = useState<"guide" | "join" | "activity">();
   const [version, refresh] = useState(0);
   const [input, setInput] = useState("");
   const search = useRef<HTMLInputElement>(null);
@@ -198,7 +198,7 @@ export default function Home() {
     <TopBar input={input} setInput={setInput} search={search} show={show}/>
     <main className="wrap">
       <Registry version={version} data={result?.data} input={input} setInput={setInput}
-        pending={!result} refresh={()=>refresh(v=>v+1)} select={show}/>
+        pending={!result} refresh={()=>refresh(v=>v+1)}/>
       <footer>
         <Network data={result?.data}/>
         <p className="links"><a href="/submit">Submit model</a> &middot; <a href="/catalog.jsonl" download>Download catalog (JSONL)</a> &middot; <a href="/agent-setup.txt">Agent setup guide</a> &middot; <button onClick={() => show("guide")}>About verification</button></p>
@@ -211,7 +211,7 @@ export default function Home() {
       </footer>
     </main>
     {panel && <Modal close={() => show(undefined)}>
-      {panel === "activity" ? <Activity/> : typeof panel === "string" ? <Guide join={panel === "join"}/> : <Details pin={panel}/>}
+      {panel === "activity" ? <Activity/> : <Guide join={panel === "join"}/>}
     </Modal>}
   </>;
 }

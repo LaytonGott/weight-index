@@ -126,8 +126,8 @@ tbody tr:hover td:first-child, tbody tr:focus-within td:first-child {
 .identity { display:flex; align-items:center; gap:14px; padding:11px 0; }
 .avatar { display:grid; place-items:center; width:40px; height:40px; flex:none; border-radius:50%; background:#fff; box-shadow:0 0 0 1px #1a2a5a0f,0 4px 10px -6px #1a2a5a55; color:var(--ink-3); font-size:13px; font-weight:600; }
 .avatar img { width:24px; height:24px; }
-.identity button { display:block; font-size:15px; letter-spacing:-.015em; font-weight:600; text-align:left; overflow-wrap:anywhere; color:var(--ink); border-radius:6px; }
-.identity button::after { content:""; position:absolute; inset:0; border-radius:22px; }
+.identity a.open { display:block; font-size:15px; letter-spacing:-.015em; font-weight:600; text-align:left; overflow-wrap:anywhere; color:var(--ink); border-radius:6px; }
+.identity a.open::after { content:""; position:absolute; inset:0; border-radius:22px; }
 .identity > div > span { display:block; color:var(--ink-3); font-size:12.5px; }
 .identity .seeds::before { content:"\00a0\00b7\00a0"; }
 .family-link { position:relative; color:var(--blue); font-weight:500; }
@@ -272,7 +272,7 @@ dialog code { font-size:12px; line-height:1.65; white-space:pre-wrap; user-selec
   .identity { gap:10px; }
   .identity .avatar { width:34px; height:34px; }
   .identity .avatar img { width:20px; height:20px; }
-  .identity button { font-size:14px; }
+  .identity a.open { font-size:14px; }
   .identity > div > span { font-size:11.5px; }
   td .download { margin-right:6px; }
   .summary { padding:10px 0; flex-wrap:wrap; gap:8px; }

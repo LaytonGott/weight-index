@@ -4,7 +4,7 @@ import {useParams} from "next/navigation";
 import {useEffect,useRef,useState,type CSSProperties} from "react";
 import {ArrowLeft} from "lucide-react";
 import {bytes,family,manifest,useCatalog,useRead,type Model} from "../../../registry";
-import {CopyValue,Details,Guide,Modal,registryOrigin} from "../../../panels";
+import {CopyValue,Details,Guide,KeepCopy,Modal,registryOrigin} from "../../../panels";
 import {Activity} from "../../../activity";
 import {Publisher,tint} from "../../../marks";
 import {CoverageRing,licenseName} from "../../../model-ui";
@@ -29,7 +29,7 @@ function FirstFiles({pin,all}:{pin:Model,all:()=>void}){
 export default function ModelPage(){
   const {org,repo}=useParams<{org:string,repo:string}>();
   const catalog=useCatalog("/api/models?limit=100",0);
-  const [panel,show]=useState<Panel|"copy"|"files">();
+  const [panel,show]=useState<Panel|"copy"|"details"|"files">();
   const [input,setInput]=useState("");
   const search=useRef<HTMLInputElement>(null);
   const pin=catalog?.data?.find(m=>m.repo.toLowerCase()===(org+"/"+repo).toLowerCase());
@@ -37,6 +37,8 @@ export default function ModelPage(){
     .sort((a,b)=>b.downloads-a.downloads)??[]:[];
   useEffect(()=>{
     if(panel==="files")document.getElementById("files")?.scrollIntoView({block:"start"});
+    // Switching from Keep a copy to all steps removes the focused button, so move focus to the new title.
+    if(panel==="details")document.getElementById("panel-title")?.focus();
   },[panel]);
   const copies=pin?.verified_backup_count??0;
   return <>
@@ -91,7 +93,8 @@ export default function ModelPage(){
       </>}
     </main>
     {panel&&<Modal close={()=>show(undefined)}>
-      {panel==="activity"?<Activity/>:panel==="guide"||panel==="join"?<Guide join={panel==="join"}/>:pin&&<Details pin={pin}/>}
+      {panel==="activity"?<Activity/>:panel==="guide"||panel==="join"?<Guide join={panel==="join"}/>:
+        !pin?null:panel==="copy"?<KeepCopy pin={pin} more={()=>show("details")}/>:<Details key={panel} pin={pin}/>}
     </Modal>}
   </>;
 }

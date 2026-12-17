@@ -11,7 +11,7 @@ const results = {
     holdings: z.array(z.strictObject({
       snapshot_id: z.uuid(), hf_repo_id: z.string(), committed_bytes: bytes, total_bytes: bytes,
       verified_copies: z.int().nonnegative(), complete: z.boolean(), current: z.boolean(), planned: z.boolean(),
-    })).max(200),
+    })).max(201),
   }),
   withdraw: z.strictObject({ withdrawn: z.uuid() }),
 };
@@ -21,12 +21,13 @@ const problem = z.strictObject({ error: z.enum(Object.keys(errors) as (keyof typ
 export async function backupWrite(db: NodePgDatabase, origin: string, request: Request, action: Action) {
   const signed = await signedJson(db, origin, request, "/api/backups/" + action);
   if (signed instanceof Response) return signed;
-  const input = (action === "list" ? z.strictObject({}) : z.strictObject({ snapshot_id: z.uuid() }))
-    .safeParse(signed.data);
+  // list may name one snapshot to always include. withdraw must name one.
+  const input = (action === "list" ? z.strictObject({ snapshot_id: z.uuid().optional() })
+    : z.strictObject({ snapshot_id: z.uuid() })).safeParse(signed.data);
   if (!input.success || signed.text.includes("\\") ||
-      signed.text.split(":").length !== (action === "list" ? 1 : 2))
+      signed.text.split(":").length !== ("snapshot_id" in input.data ? 2 : 1))
     return failure(400, "invalid_backup");
-  const id = "snapshot_id" in input.data ? input.data.snapshot_id : null;
+  const id = input.data.snapshot_id ?? null;
   const { rows } = await db.execute(sql`SELECT public.backup_action(${signed.key},${action},${id}::uuid) AS result`);
   const result = rows[0]?.result;
   const rejected = problem.safeParse(result);

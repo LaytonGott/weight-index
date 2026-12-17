@@ -9,6 +9,7 @@
     "./backups": "./backups.ts",
     "./api": "./api.ts",
     "./profiles": "./profiles.ts",
+    "./mirrors": "./mirrors.ts",
     "./seeding": "./seeding.ts",
     "./catalog": "./catalog.ts",
     "./challenges": "./challenges.ts",
@@ -21,6 +22,7 @@
     "generate": "drizzle-kit generate",
     "swarm": "tsx scripts/publish-swarm.ts",
     "bank": "tsx scripts/build-bank.ts",
+    "bank:remote": "tsx scripts/bank-remote.ts",
     "migrate": "drizzle-kit migrate",
     "ingest": "tsx scripts/ingest-hf.ts",
     "test": "tsx --test --test-concurrency=2 scripts/*.test.ts"

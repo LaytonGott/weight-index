@@ -75,21 +75,26 @@ fn number(raw: &str) -> Result<u64> {
     raw.parse().map_err(|_| INVALID)
 }
 
-fn read_error(mut response: ureq::http::Response<ureq::Body>) -> &'static str {
+/// The registry's error code, or empty when the body is not a known shape.
+fn problem_code(mut response: ureq::http::Response<ureq::Body>) -> String {
     #[derive(Deserialize)]
     struct Problem {
         error: String,
     }
-    let status = response.status().as_u16();
     let raw = response
         .body_mut()
         .with_config()
         .limit(4096)
         .read_to_vec()
         .unwrap_or_default();
-    let code = serde_json::from_slice::<Problem>(&raw)
+    serde_json::from_slice::<Problem>(&raw)
         .map(|p| p.error)
-        .unwrap_or_default();
+        .unwrap_or_default()
+}
+
+fn read_error(response: ureq::http::Response<ureq::Body>) -> &'static str {
+    let status = response.status().as_u16();
+    let code = problem_code(response);
     match (status, code.as_str()) {
         (409, "challenge_open") => {
             "A check is still open for this snapshot. Let it finish or expire (10 minutes), then retry."
@@ -102,13 +107,20 @@ fn read_error(mut response: ureq::http::Response<ureq::Body>) -> &'static str {
     }
 }
 
-pub fn node(client: &Registry) -> Result<Node> {
-    let response = client.post("/api/backups/list", &json!({}))?;
+/// The key's holdings. Naming a snapshot makes the registry include it even
+/// when it falls outside the 200 most widely held.
+pub fn node(client: &Registry, target: Option<&str>) -> Result<Node> {
+    let body = match target {
+        Some(id) => json!({ "snapshot_id": id }),
+        None => json!({}),
+    };
+    let response = client.post("/api/backups/list", &body)?;
     if response.status().as_u16() != 200 {
         return Err(read_error(response));
     }
     let listing: Listing = decode(response, 1 << 18)?;
-    if listing.holdings.len() > 200 || listing.total_holdings < listing.holdings.len() as u32 {
+    let limit = if target.is_some() { 201 } else { 200 };
+    if listing.holdings.len() > limit || listing.total_holdings < listing.holdings.len() as u32 {
         return Err(INVALID);
     }
     let mut held = Vec::with_capacity(listing.holdings.len());
@@ -214,7 +226,7 @@ pub fn size(bytes: u64) -> String {
 }
 
 pub fn holdings(client: &Registry, in_use: &Path) -> Result<()> {
-    let node = node(client)?;
+    let node = node(client, None)?;
     let keep = InUse::load(in_use)?.ids();
     println!(
         "{} of {} committed. {} free.",
@@ -304,16 +316,20 @@ impl InUse {
             .map_err(|_| "Cannot save the in-use list.")?;
         Ok(())
     }
-    fn add(&mut self, id: &str, repo: &str) {
-        self.entries.retain(|(_, r)| r != repo);
+    fn add(&mut self, id: &str, repo: &str) -> Result<()> {
+        self.entries.retain(|(_, r)| !r.eq_ignore_ascii_case(repo));
+        if self.entries.len() >= MAX_IN_USE {
+            return Err("The in-use list is full. Remove a model with unuse first.");
+        }
         self.entries.push((id.to_owned(), repo.to_owned()));
+        Ok(())
     }
 }
 
 pub fn unuse(in_use: &Path, repo: &str) -> Result<()> {
     let mut list = InUse::load(in_use)?;
     let before = list.entries.len();
-    list.entries.retain(|(_, r)| r != repo);
+    list.entries.retain(|(_, r)| !r.eq_ignore_ascii_case(repo));
     if list.entries.len() == before {
         return Err("That model is not on the in-use list.");
     }
@@ -323,6 +339,7 @@ pub fn unuse(in_use: &Path, repo: &str) -> Result<()> {
 }
 
 struct Target {
+    repo: String,
     id: String,
     sha: String,
     total: u64,
@@ -358,7 +375,8 @@ fn find(client: &Registry, repo: &str) -> Result<Option<Target>> {
             .unwrap_or_default();
         let page: Catalog = client.get(&format!("/api/models?q={repo}&limit=100{after}"))?;
         for model in page.models {
-            if model.hf_repo_id != repo {
+            // Hugging Face ids ignore case. Keep the registry's own spelling.
+            if !model.hf_repo_id.eq_ignore_ascii_case(repo) {
                 continue;
             }
             let [pin] = model.snapshots;
@@ -368,7 +386,11 @@ fn find(client: &Registry, repo: &str) -> Result<Option<Target>> {
             if pin.files_missing_sha256 > 0 {
                 return Err("This model still lacks trusted checksums. Try again later.");
             }
+            if !valid_repo(&model.hf_repo_id) {
+                return Err(INVALID);
+            }
             return Ok(Some(Target {
+                repo: model.hf_repo_id,
                 id: pin.id,
                 sha: pin.hf_commit_sha,
                 total: number(&pin.total_bytes)?,
@@ -410,23 +432,24 @@ pub fn use_model(client: &Registry, o: UseOptions) -> Result<()> {
             "Not in the registry, so it would not count as a copy. Download it outside your node budget.",
         );
     };
+    let repo = target.repo.as_str();
     let mut list = InUse::load(o.in_use)?;
-    let node = node(client)?;
+    let node = node(client, Some(&target.id))?;
     let mine = node.held.iter().find(|h| h.id == target.id);
     let short = &target.sha[..7];
     println!(
         "{}  commit {short}  {}  {} verified {}",
-        o.repo,
+        repo,
         size(target.total),
         target.copies,
         if target.copies == 1 { "copy" } else { "copies" }
     );
     let folder = o
         .root
-        .map(|r| r.join(o.repo.replace('/', std::path::MAIN_SEPARATOR_STR)))
-        .unwrap_or_else(|| PathBuf::from(o.repo));
+        .map(|r| r.join(repo.replace('/', std::path::MAIN_SEPARATOR_STR)))
+        .unwrap_or_else(|| PathBuf::from(repo));
     if mine.is_some_and(|h| h.complete) {
-        list.add(&target.id, o.repo);
+        list.add(&target.id, repo)?;
         list.save(o.in_use)?;
         println!("Already on this node and counted. Marked in use, so it will not be dropped.");
         return Ok(());
@@ -453,11 +476,21 @@ pub fn use_model(client: &Registry, o: UseOptions) -> Result<()> {
             );
         }
         let names: Vec<&str> = drops.iter().map(|h| h.repo.as_str()).collect();
-        if !o.yes && !confirm(&format!("Drop {} and add {}?", names.join(", "), o.repo)) {
+        if !o.yes && !confirm(&format!("Drop {} and add {}?", names.join(", "), repo)) {
             return Err("Nothing changed.");
         }
+        let mut done: Vec<&str> = Vec::new();
         for h in &drops {
-            withdraw(client, &h.id)?;
+            if let Err(reason) = withdraw(client, &h.id) {
+                // Earlier drops already stopped counting. Say exactly where it stopped.
+                eprintln!("Could not drop {}: {reason}", h.repo);
+                if !done.is_empty() {
+                    eprintln!("Already dropped: {}.", done.join(", "));
+                }
+                eprintln!("{repo} was not planned or marked in use. Run use again to finish.");
+                return Err("Stopped before adding the model.");
+            }
+            done.push(&h.repo);
             println!(
                 "Dropped {}. Delete its folder now to free the space.",
                 h.repo
@@ -470,20 +503,36 @@ pub fn use_model(client: &Registry, o: UseOptions) -> Result<()> {
             &json!({"snapshot_id":target.id}),
         )?;
         match plan.status().as_u16() {
-            201 => println!("Planned {} for this node for 48 hours.", o.repo),
-            401 => return Err("Check registration, identity and system clock."),
-            _ => println!(
-                "Not planned (others already planned it). Your copy still counts once checked."
-            ),
+            201 => println!("Planned {repo} for this node for 48 hours."),
+            status => {
+                let code = problem_code(plan);
+                match (status, code.as_str()) {
+                    (409, "unavailable") => println!(
+                        "Not planned: enough others already plan it. Your copy still counts once checked."
+                    ),
+                    (409, "already_reserved") => println!("Already planned for this node."),
+                    _ => {
+                        if !drops.is_empty() {
+                            eprintln!("Dropped copies stay dropped, but {repo} was not planned.");
+                        }
+                        return Err(match status {
+                            401 => "Check registration, identity and system clock.",
+                            404 => "The registry no longer lists this snapshot. Run use again.",
+                            429 => "Request limit reached. Run use again later.",
+                            _ => "Registry could not plan the model. Run use again later.",
+                        });
+                    }
+                }
+            }
         }
     }
-    list.add(&target.id, o.repo);
+    list.add(&target.id, repo)?;
     list.save(o.in_use)?;
     println!();
     println!("Download it from Hugging Face. Nothing passes through the registry:");
     println!(
         "  hf download {} --revision {} --local-dir {}",
-        o.repo,
+        repo,
         target.sha,
         folder.display()
     );
@@ -571,13 +620,38 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("key.in-use");
         let mut list = InUse::load(&path).unwrap();
-        list.add("00000000-0000-4000-8000-000000000001", "org/a");
-        list.add("00000000-0000-4000-8000-000000000002", "org/a");
+        list.add("00000000-0000-4000-8000-000000000001", "org/a")
+            .unwrap();
+        list.add("00000000-0000-4000-8000-000000000002", "Org/A")
+            .unwrap();
         list.save(&path).unwrap();
         let again = InUse::load(&path).unwrap();
         assert_eq!(again.entries.len(), 1);
         assert!(again.ids().contains("00000000-0000-4000-8000-000000000002"));
         std::fs::write(&path, "nope org/a\n").unwrap();
         assert!(InUse::load(&path).is_err());
+    }
+
+    #[test]
+    fn in_use_list_refuses_to_grow_past_what_it_can_load() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("key.in-use");
+        let mut list = InUse::load(&path).unwrap();
+        for i in 0..MAX_IN_USE {
+            list.add(
+                &format!("00000000-0000-4000-8000-{i:012}"),
+                &format!("org/m{i}"),
+            )
+            .unwrap();
+        }
+        assert!(
+            list.add("00000000-0000-4000-8000-999999999999", "org/extra")
+                .is_err()
+        );
+        // Replacing an entry already on the list still works when full.
+        list.add("00000000-0000-4000-8000-999999999999", "org/m0")
+            .unwrap();
+        list.save(&path).unwrap();
+        assert_eq!(InUse::load(&path).unwrap().entries.len(), MAX_IN_USE);
     }
 }

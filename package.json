@@ -18,6 +18,8 @@
     "db:generate": "pnpm --filter @weight-index/db generate",
     "swarm": "pnpm --filter @weight-index/db swarm",
     "bank": "pnpm --filter @weight-index/db bank",
+    "mirror:verify": "pnpm --filter @weight-index/db exec tsx scripts/verify-mirror.ts",
+    "bank:remote": "pnpm --filter @weight-index/db bank:remote",
     "db:migrate": "pnpm --filter @weight-index/db migrate",
     "ingest:hf": "pnpm --filter @weight-index/db ingest"
   },

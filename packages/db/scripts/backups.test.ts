@@ -67,7 +67,7 @@ function client(app: NodePgDatabase, key: string, privateKey: KeyObject) {
 async function fixture(t: TestContext, db: NodePgDatabase, pool: Pool, app: NodePgDatabase) {
   const dir = await mkdtempDisposable(join(tmpdir(), "withdraw-"));
   t.after(() => dir.remove());
-  async function seed(name: string, size: number, license?: string) {
+  async function seed(name: string, size: number, license?: string, draws = 8) {
     const repo = "org/" + name, bytes = randomBytes(size);
     await saveRevision(db, parseRevision({ repo, originCountry: "US" }, {
       id: repo, sha: "a".repeat(40), ...(license ? { cardData: { license } } : {}),
@@ -79,7 +79,7 @@ async function fixture(t: TestContext, db: NodePgDatabase, pool: Pool, app: Node
     const folder = join(dir.path, name);
     await mkdir(folder);
     await writeFile(join(folder, "weights"), bytes);
-    await buildBank(db, row.id, folder, 8);
+    await buildBank(db, row.id, folder, draws);
     return { id: String(row.id), file: String(row.file), bytes, folder };
   }
   async function member(capacity = 100) {
@@ -185,6 +185,10 @@ test("a withdrawn copy stops counting at once and counts again only after a late
     assert.equal((await rejected.json()).error, "invalid_backup");
   }
   assert.equal((await backupWrite(app, origin, helper.request("/api/backups/list", { all: true }), "list")).status, 400);
+  assert.equal((await backupWrite(app, origin, helper.request("/api/backups/list", { snapshot_id: "bad" }), "list")).status, 400);
+  const named = await backupWrite(app, origin, helper.request("/api/backups/list", { snapshot_id: a.id }), "list");
+  assert.equal(named.status, 200);
+  assert.deepEqual((await named.json()).holdings.map((h: { snapshot_id: string }) => h.snapshot_id), [a.id]);
   const crossed = helper.request("/api/backups/withdraw", { snapshot_id: a.id });
   crossed.headers.set("authorization", helper.request("/api/backups/list", { snapshot_id: a.id }).headers.get("authorization")!);
   assert.equal((await backupWrite(app, origin, crossed, "withdraw")).status, 401);
@@ -196,6 +200,57 @@ test("a withdrawn copy stops counting at once and counts again only after a late
   await pool.query("UPDATE nodes SET status='suspended' WHERE id=$1", [helper.id]);
   assert.equal((await helper.withdraw(a.id)).status, 401);
   assert.equal((await app.execute(sql`SELECT has_column_privilege(current_user,'node_backups','withdrawn_at','UPDATE') AS direct`)).rows[0]?.direct, false);
+});
+
+test("withdrawing cannot drain a file's draws or hold back the renewal draw", { timeout: 120000 }, async t => {
+  const drainer = identity();
+  const drainerId = randomUUID(), pin = randomUUID(), file = randomUUID();
+  const bytes = randomBytes(7), commit = "e".repeat(40);
+  const { db, pool, app } = await testPostgres(t, async old => {
+    // Three draws in the last week, made before the clock guards exist.
+    await old.query("INSERT INTO models(hf_repo_id,display_name,publisher) VALUES ('org/drained','drained','org')");
+    await old.query("INSERT INTO model_snapshots(id,model_id,hf_commit_sha) SELECT $1,id,$2 FROM models",[pin,commit]);
+    await old.query(`INSERT INTO model_files(id,snapshot_id,path,size_bytes,is_lfs,sha256,sha256_source)
+      VALUES ($1,$2,'weights',7,true,$3,'hf_lfs')`,[file,pin,digest(bytes)]);
+    await old.query("UPDATE model_snapshots SET sealed_at=now()");
+    await old.query("INSERT INTO nodes(id,auth_method,ed25519_public_key) VALUES ($1,'ed25519',$2)",[drainerId,drainer.key]);
+    await old.query("INSERT INTO node_backups(node_id,file_id) VALUES ($1,$2)",[drainerId,file]);
+    for (const days of [1, 2, 3]) {
+      const proof = randomUUID(), secret = randomBytes(32);
+      await old.query(`INSERT INTO verification_challenges
+        (id,file_id,node_id,"offset",length,nonce,expected_digest,reference_source,status,issued_at,expires_at)
+        SELECT $1,$2,$3,0,7,$4,$5,'precomputed','issued',stamp,stamp+interval '10 minutes'
+        FROM (SELECT now()-make_interval(days=>$6) AS stamp) a`,
+        [proof,file,drainerId,secret.toString("hex"),digest(Buffer.concat([secret,bytes])),days]);
+      await old.query(`UPDATE verification_challenges SET status='passed',response_digest=expected_digest,
+        responded_at=issued_at+interval '1 minute' WHERE id=$1`,[proof]);
+    }
+  });
+  await pool.query("UPDATE models SET current_hf_commit_sha=$1 WHERE hf_repo_id='org/drained'",[commit]);
+  await pool.query("UPDATE nodes SET capacity_bytes=100 WHERE id=$1",[drainerId]);
+  const { dir, seed, member } = await fixture(t, db, pool, app);
+  await writeFile(join(dir.path, "weights"), bytes);
+  await buildBank(db, pin, dir.path, 8);
+
+  // Without a withdrawal the key just renews on schedule. After one, a key
+  // that already drew three times this week must wait.
+  const loop = client(app, drainer.key, drainer.privateKey);
+  assert.equal((await (await loop.issue(file)).json()).error, "recent_pass");
+  assert.equal((await loop.withdraw(pin)).status, 200);
+  assert.equal((await (await loop.issue(file)).json()).error, "rate_limited");
+  assert.equal((await pool.query("SELECT FROM verification_challenges WHERE file_id=$1 AND status='banked'", [file])).rowCount, 8);
+
+  // A pass from a deleted copy does not reserve the last draw for renewal.
+  const last = await seed("last", 6, undefined, 2);
+  const ready = async () => Boolean((await pool.query(
+    "SELECT bank_ready FROM verified_backup_counts WHERE snapshot_id=$1", [last.id])).rows[0].bank_ready);
+  const first = await member(), second = await member();
+  await first.prove(last.file, last.bytes);
+  assert.equal(await ready(), false);
+  assert.equal((await (await second.issue(last.file)).json()).error, "no_trusted_reference");
+  assert.equal((await first.withdraw(last.id)).status, 200);
+  assert.equal(await ready(), true);
+  await second.prove(last.file, last.bytes);
 });
 
 test("compiled client makes room for a model by dropping only widely kept copies", { timeout: 300000 }, async t => {
@@ -263,7 +318,8 @@ test("compiled client makes room for a model by dropping only widely kept copies
   await assert.rejects(declined, /Nothing changed/);
   assert.equal(await copies(popular.id), 4);
 
-  const used = (await cli("use", "--registry", origin, "--root", dir.path, "--yes", "org/wanted")).stdout;
+  // Hugging Face ids ignore case. The registry's spelling is used from here on.
+  const used = (await cli("use", "--registry", origin, "--root", dir.path, "--yes", "Org/Wanted")).stdout;
   assert.match(used, /org\/popular .* 3 others keep it/);
   assert.doesNotMatch(used, /org\/rare/);
   assert.match(used, /Dropped org\/popular/);

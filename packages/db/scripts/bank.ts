@@ -2,7 +2,7 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat, open, realpath } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { and, eq, isNotNull } from "drizzle-orm";
+import { and, eq, inArray, isNotNull } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import { rangeDigest } from "../proof";
 import {
@@ -49,7 +49,7 @@ async function openOriginal(root: string, file: ModelFile) {
 }
 
 // Rejection sampling covers the full safe integer range without modulo bias.
-function randomOffset(size: number, length: number) {
+export function randomOffset(size: number, length: number) {
   const count = BigInt(size - length) + 1n;
   const space = 1n << 64n;
   const cutoff = space - space % count;
@@ -58,7 +58,7 @@ function randomOffset(size: number, length: number) {
   return Number(value % count);
 }
 
-function matches(actual: string, expected: string) {
+export function matches(actual: string, expected: string) {
   return timingSafeEqual(Buffer.from(actual, "hex"), Buffer.from(expected, "hex"));
 }
 
@@ -136,15 +136,24 @@ export async function buildBank(db: NodePgDatabase, snapshotId: string, director
     proofs.push(...result.proofs);
     if (!file.sha256) supplements.push({ fileId: file.id, sha256: result.digest });
   }
+  await publishBank(db,supplements,proofs);
+  return { files: files.length, challenges: proofs.length };
+}
+
+export async function publishBank(db: NodePgDatabase, supplements: {fileId:string;sha256:string}[], proofs: NewVerificationChallenge[]) {
   await db.transaction(async tx => {
-    for (const item of supplements) {
-      await tx.insert(fileChecksums).values(item).onConflictDoNothing();
-      const [actual] = await tx.select().from(fileChecksums).where(eq(fileChecksums.fileId, item.fileId));
-      if (!actual || !matches(item.sha256, actual.sha256)) throw new Error("Conflicting trusted checksum");
+    for(let i=0;i<supplements.length;i+=500){
+      const batch=supplements.slice(i,i+500);
+      await tx.insert(fileChecksums).values(batch).onConflictDoNothing();
+      const rows=await tx.select().from(fileChecksums).where(inArray(fileChecksums.fileId,batch.map(x=>x.fileId)));
+      const known=new Map(rows.map(row=>[row.fileId,row.sha256]));
+      for(const item of batch){
+        const actual=known.get(item.fileId);
+        if(!actual || !matches(item.sha256,actual))throw new Error("Conflicting trusted checksum");
+      }
     }
     for (let i = 0; i < proofs.length; i += 500) {
       await tx.insert(verificationChallenges).values(proofs.slice(i, i + 500));
     }
   });
-  return { files: files.length, challenges: proofs.length };
 }

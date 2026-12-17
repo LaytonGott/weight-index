@@ -89,6 +89,14 @@ BEGIN
         moment - interval '10 minutes' * (1 << least(consecutive_failures - 1, 6)))
   THEN RETURN '{"error":"rate_limited"}'; END IF;
 
+  -- A withdrawal lets the key prove a new copy, but it must not reset the
+  -- renewal cooldown. Otherwise one key could withdraw and prove again every
+  -- few minutes and use up the file's finite draws. After any withdrawal, a
+  -- key gets at most three draws per file per week.
+  IF since > '-infinity' AND (SELECT count(*) FROM verification_challenges
+      WHERE node_id = owner_id AND file_id = target AND issued_at > moment - interval '168 hours') >= 3
+  THEN RETURN '{"error":"rate_limited"}'; END IF;
+
   -- Only a still-valid latest pass can be reused when resuming a partial run.
   IF (SELECT status = 'passed' AND responded_at > moment - interval '168 hours' AND issued_at > since
       FROM verification_challenges WHERE node_id = owner_id AND file_id = target
@@ -106,9 +114,12 @@ BEGIN
     THEN RETURN '{"error":"rate_limited"}'; END IF;
 
     -- Once there is a recent holder, preserve one draw for renewal.
+    -- A pass from a copy that was later withdrawn does not make a holder.
     IF NOT EXISTS (SELECT FROM verification_challenges WHERE file_id = target AND status = 'banked' OFFSET 1)
-      AND EXISTS (SELECT FROM verification_challenges WHERE file_id = target
-        AND status = 'passed' AND responded_at > moment - interval '30 days')
+      AND EXISTS (SELECT FROM verification_challenges c LEFT JOIN node_backups b
+          ON b.node_id = c.node_id AND b.file_id = c.file_id
+        WHERE c.file_id = target AND c.status = 'passed' AND c.responded_at > moment - interval '30 days'
+          AND (b.withdrawn_at IS NULL OR c.issued_at > b.withdrawn_at))
     THEN RETURN '{"error":"no_trusted_reference"}'; END IF;
   END IF;
 
@@ -127,7 +138,8 @@ BEGIN
     'expires_at', chosen.expires_at);
 END $fn$;
 --> statement-breakpoint
--- list: the key's own committed snapshots, most widely held first.
+-- list: the key's own committed snapshots, most widely held first. A target
+-- snapshot is always included when the key holds or plans it.
 -- withdraw: the key deleted its copy. Counts, plans and seeding reports end now.
 CREATE FUNCTION public.backup_action(actor text, action text, target uuid) RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
@@ -139,20 +151,28 @@ DECLARE
   files_ended int;
   listing jsonb;
 BEGIN
-  SELECT id,capacity_bytes INTO who,budget FROM nodes
-    WHERE ed25519_public_key=actor AND status='active' FOR UPDATE;
+  -- Listing only reads, so it does not hold the node lock that challenges need.
+  IF action='list' THEN
+    SELECT id,capacity_bytes INTO who,budget FROM nodes
+      WHERE ed25519_public_key=actor AND status='active';
+  ELSE
+    SELECT id,capacity_bytes INTO who,budget FROM nodes
+      WHERE ed25519_public_key=actor AND status='active' FOR UPDATE;
+  END IF;
   IF NOT FOUND THEN RETURN '{"error":"unauthenticated"}'; END IF;
   moment:=clock_timestamp();
   IF action='list' THEN
     WITH used AS MATERIALIZED (SELECT * FROM committed_files(who,moment)),
-    evidence AS MATERIALIZED (SELECT snapshot_id,node_id FROM complete_nodes),
+    mine AS MATERIALIZED (
+      SELECT f.snapshot_id,sum(u.size_bytes) AS bytes FROM used u
+      JOIN model_files f ON f.id=u.file_id GROUP BY f.snapshot_id
+    ),
+    -- Count copies only for this key's own snapshots, not the whole registry.
+    evidence AS MATERIALIZED (SELECT c.snapshot_id,c.node_id FROM complete_nodes c
+      WHERE c.snapshot_id IN (SELECT snapshot_id FROM mine)),
     coverage AS (
       SELECT snapshot_id,count(*)::int AS copies,bool_or(node_id=who) AS complete
       FROM evidence GROUP BY snapshot_id
-    ),
-    mine AS (
-      SELECT f.snapshot_id,sum(u.size_bytes) AS bytes FROM used u
-      JOIN model_files f ON f.id=u.file_id GROUP BY f.snapshot_id
     ),
     held AS (
       SELECT mine.snapshot_id,m.hf_repo_id,mine.bytes,total.bytes AS total,
@@ -164,8 +184,11 @@ BEGIN
       JOIN LATERAL (SELECT sum(size_bytes) AS bytes FROM model_files WHERE snapshot_id=s.id) total ON true
       LEFT JOIN coverage c ON c.snapshot_id=mine.snapshot_id
     ),
+    -- The 200 most widely held, plus the snapshot the caller asks about, so a
+    -- client planning that model always sees its own partial or planned copy.
     shown AS (
-      SELECT * FROM held ORDER BY copies DESC,bytes DESC,snapshot_id LIMIT 200
+      (SELECT * FROM held ORDER BY copies DESC,bytes DESC,snapshot_id LIMIT 200)
+      UNION SELECT * FROM held WHERE snapshot_id=target
     )
     SELECT jsonb_build_object(
       'capacity_bytes',budget::text,
@@ -196,3 +219,64 @@ END $$;
 REVOKE ALL ON FUNCTION public.backup_action(text,text,uuid) FROM PUBLIC;
 --> statement-breakpoint
 GRANT EXECUTE ON FUNCTION public.backup_action(text,text,uuid) TO weight_index_app;
+--> statement-breakpoint
+-- Same view as 0024, but a withdrawn copy no longer holds back a renewal draw.
+CREATE OR REPLACE VIEW public.verified_backup_counts AS
+SELECT s.id AS snapshot_id,count(n.node_id) AS verified_backup_count, (
+  SELECT coalesce(bool_and(
+    coalesce(f.sha256,h.sha256) IS NOT NULL AND (f.size_bytes=0 OR
+      (SELECT count(*) FROM (SELECT FROM public.verification_challenges c
+        WHERE c.file_id=f.id AND c.status='banked' AND c.reference_source='precomputed'
+          AND c.expected_digest IS NOT NULL LIMIT 2) draws)
+      > CASE WHEN EXISTS (SELECT FROM public.verification_challenges c LEFT JOIN public.node_backups b
+          ON b.node_id=c.node_id AND b.file_id=c.file_id
+        WHERE c.file_id=f.id AND c.status='passed' AND c.responded_at>now()-interval '30 days'
+          AND (b.withdrawn_at IS NULL OR c.issued_at>b.withdrawn_at)) THEN 1 ELSE 0 END)
+    ) AND bool_or(f.size_bytes>0),false)
+  FROM public.model_files f LEFT JOIN public.file_checksums h ON h.file_id=f.id
+  WHERE f.snapshot_id=s.id
+) AS bank_ready
+FROM public.model_snapshots s LEFT JOIN public.complete_nodes n ON n.snapshot_id=s.id
+WHERE s.sealed_at IS NOT NULL GROUP BY s.id;
+--> statement-breakpoint
+-- Same as 0018, but a withdrawn copy no longer holds back a renewal draw.
+CREATE OR REPLACE FUNCTION public.fitting_snapshots(who uuid, budget bigint, moment timestamptz)
+RETURNS TABLE(snapshot_id uuid,hf_repo_id text,total_bytes numeric,additional_bytes numeric,
+  verified_copies int,pending int,pressure numeric)
+LANGUAGE sql STABLE SET search_path = pg_catalog, public, pg_temp AS $$
+  WITH used AS MATERIALIZED (SELECT * FROM committed_files(who,moment)),
+  evidence AS MATERIALIZED (SELECT snapshot_id,node_id FROM complete_nodes),
+  coverage AS (
+    SELECT snapshot_id,count(*) AS copies,bool_or(node_id=who) AS held
+    FROM evidence GROUP BY snapshot_id
+  ),
+  plans AS (
+    SELECT r.snapshot_id,count(*)::int AS pending,
+      sum(least(1,extract(epoch FROM r.expires_at-moment)/21600)) AS pressure
+    FROM reservations r WHERE r.expires_at>moment AND NOT EXISTS
+      (SELECT FROM evidence v WHERE v.node_id=r.node_id AND v.snapshot_id=r.snapshot_id)
+    GROUP BY r.snapshot_id
+  )
+  SELECT s.id,m.hf_repo_id,files.total,files.needed,coalesce(v.copies,0)::int,
+    coalesce(p.pending,0),coalesce(p.pressure,0)
+  FROM models m JOIN model_snapshots s ON s.model_id=m.id AND s.hf_commit_sha=m.current_hf_commit_sha
+  LEFT JOIN coverage v ON v.snapshot_id=s.id
+  LEFT JOIN plans p ON p.snapshot_id=s.id
+  JOIN LATERAL (
+    SELECT sum(f.size_bytes) AS total,coalesce(sum(f.size_bytes) FILTER (WHERE u.file_id IS NULL),0) AS needed
+    FROM model_files f LEFT JOIN used u ON u.file_id=f.id LEFT JOIN file_checksums h ON h.file_id=f.id
+    WHERE f.snapshot_id=s.id
+    HAVING count(*) BETWEEN 1 AND 10000 AND bool_and(coalesce(f.sha256,h.sha256) IS NOT NULL)
+      AND bool_and(f.size_bytes=0 OR u.file_id IS NOT NULL OR (
+        SELECT count(*) FROM (SELECT FROM verification_challenges c WHERE c.file_id=f.id
+          AND c.status='banked' LIMIT 2) available
+      ) > CASE WHEN EXISTS (SELECT FROM verification_challenges c LEFT JOIN node_backups b
+          ON b.node_id=c.node_id AND b.file_id=c.file_id
+        WHERE c.file_id=f.id AND c.status='passed' AND c.responded_at>moment-interval '30 days'
+          AND (b.withdrawn_at IS NULL OR c.issued_at>b.withdrawn_at)) THEN 1 ELSE 0 END)
+  ) files ON files.total>0
+  WHERE s.sealed_at IS NOT NULL AND coalesce(v.copies,0)+coalesce(p.pending,0)<3
+    AND files.needed+coalesce((SELECT sum(size_bytes) FROM used),0)<=budget
+    AND NOT coalesce(v.held,false)
+    AND NOT EXISTS (SELECT FROM reservations r WHERE r.snapshot_id=s.id AND r.node_id=who AND r.expires_at>moment)
+$$;

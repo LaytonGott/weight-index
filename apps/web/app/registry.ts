@@ -9,15 +9,29 @@ export const stats = z.object({
   models: count, models_preserved: count, models_at_risk: count,
   snapshots_with_zero_verified_backups: count, verified_bytes: size,
   verified_backups: count, active_seeders: count, generated_at: z.iso.datetime(),
-});
+}).refine(s => s.models_preserved + s.snapshots_with_zero_verified_backups === s.models &&
+  s.models_at_risk >= s.snapshots_with_zero_verified_backups && s.models_at_risk <= s.models)
+  .transform(s => ({
+    ...s,
+    counts: {
+      all: s.models,
+      critical: s.snapshots_with_zero_verified_backups,
+      at_risk: s.models_at_risk - s.snapshots_with_zero_verified_backups,
+      healthy: s.models - s.models_at_risk,
+    },
+  }));
+export type Stats = z.output<typeof stats>;
 const snapshot = z.object({
   id: z.uuid(), hf_commit_sha: z.string().regex(/^[a-f0-9]{40}$/), sealed_at: z.iso.datetime(),
-  total_bytes: size, file_count: count, files_missing_sha256: count, verified_backup_count: count,
+  total_bytes: size, file_count: count, files_missing_sha256: count, bank_ready:z.boolean().default(false), verified_backup_count: count,
   license_type: z.string(), license_name: z.string().nullable(),
+  mirrors:z.array(z.string().url().startsWith("https:")).max(8).optional(),
   active_seeders: count.optional(), bt_v2_infohash: hash.optional(), magnet: z.string().optional(),
 });
 const model = z.object({
-  id: z.uuid(), hf_repo_id: z.string(), publisher: z.string(), display_name: z.string(),
+  kv_bytes:count.nullish(),max_context:count.nullish(),format:z.string().default("safetensors"), variant_type:z.string().default("base"),
+  downloads:count.default(0), vram_gb_estimate:count.nullish(),
+  id: z.uuid(), hf_repo_id: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]*\/[a-zA-Z0-9][a-zA-Z0-9._-]*$/), publisher: z.string(), display_name: z.string(),
   risk: z.enum(["critical", "at_risk", "healthy"]), redistribution_allowed: z.boolean(),
   license_type: z.string(), snapshots: z.tuple([snapshot]),
 });
@@ -40,9 +54,12 @@ function retrieval(m: z.output<typeof model>) {
 export const catalog = response.transform(page => ({
   next_cursor: page.next_cursor,
   models: page.models.map(m => {
-    const { id, hf_commit_sha, file_count, files_missing_sha256, verified_backup_count,
+    const { id, hf_commit_sha, file_count, files_missing_sha256, bank_ready, verified_backup_count,
       license_name, total_bytes, active_seeders } = m.snapshots[0];
-    return { id, hf_commit_sha, file_count, files_missing_sha256, verified_backup_count,
+    const snap=m.snapshots[0];
+    const eligible=m.redistribution_allowed && snap.license_type===m.license_type &&
+      !!license_name && licenses.get(snap.license_type)===license_name.toLowerCase();
+    return {kv:m.kv_bytes,context:m.max_context,format:m.format,variant:m.variant_type,downloads:m.downloads,vram:m.vram_gb_estimate,eligible, mirrors:eligible?snap.mirrors??[]:[], id, hf_commit_sha, file_count, files_missing_sha256, bank_ready, verified_backup_count,
       license_name, total_bytes, seeders: retrieval(m) ? active_seeders : undefined,
       repo: m.hf_repo_id, title: m.display_name, publisher: m.publisher, risk: m.risk };
   }),
@@ -70,18 +87,43 @@ export async function freshMagnet(pin: Model, signal: AbortSignal) {
   return retrieval(m);
 }
 
+// Sort and total the whole result before slicing it into ten-row display pages.
+// Only the public projection survives each read, never the raw response.
+async function readCatalog(path: string, schema: typeof catalog, signal: AbortSignal) {
+  const models: Model[] = [];
+  let cursor: string | null = null;
+  do {
+    const page: z.output<typeof catalog> = await read(path + (cursor ? "&cursor=" + cursor : ""), schema, signal);
+    if (page.next_cursor && (!page.models.length || (cursor && page.next_cursor <= cursor))) {
+      throw new Error("Invalid catalog cursor");
+    }
+    models.push(...page.models);
+    cursor = page.next_cursor;
+  } while (cursor);
+  return models;
+}
+
+export function useCatalog(path: string, version: number) {
+  return useRequest(path, catalog, version, false, readCatalog);
+}
+
 export function useRead<T>(path: string, schema: z.ZodType<T>, version: number, retainDuringRefresh = false) {
+  return useRequest<T, z.ZodType<T>>(path, schema, version, retainDuringRefresh, read);
+}
+
+function useRequest<T, S>(path: string, schema: S, version: number, retainDuringRefresh: boolean,
+  load: (path: string, schema: S, signal: AbortSignal) => Promise<T>) {
   const key = version + ":" + path;
   const [result, setResult] = useState<{ key: string, path:string, data?: T }>();
   useEffect(() => {
     const controller = new AbortController();
-    read(path, schema, controller.signal).then(data => {
+    load(path, schema, controller.signal).then(data => {
       if (!controller.signal.aborted) setResult({ key, path, data });
     }).catch(() => {
       if (!controller.signal.aborted) setResult({ key, path });
     });
     return () => controller.abort();
-  }, [key, path, schema]);
+  }, [key, path, schema, load]);
   const refreshing = result?.key !== key;
   if (!result || (refreshing && !(retainDuringRefresh && result.path === path))) return null;
   return { ...result, refreshing };
@@ -98,4 +140,39 @@ export function bytes(value: string) {
   const tenths = (amount * BigInt(10) + scale / BigInt(2)) / scale;
   return (tenths / BigInt(10)).toLocaleString("en-US") +
     (tenths % BigInt(10) ? "." + (tenths % BigInt(10)) : "") + " " + units[unit];
+}
+
+export function family(title:string){
+  const name=title.toLowerCase().replace(/^(?:huihui-|heretic-|qwen_|google_|meta-llama_|unsloth_|bartowski_)+/,"")
+    .replace(/(?:[-_.](?:gguf|uncensored|abliterated(?:-v?\d+)?|heretic|instruct|base|chat|it|bf16|fp8|unfiltered|qat))+$/,"");
+  return name.replace(/^meta-llama-/,"llama-") || title.toLowerCase();
+}
+export async function allFiles(m:Model,signal:AbortSignal){
+  let cursor:string|null=null;
+  const files:z.output<typeof manifest>["files"]=[];
+  do{
+    const page:z.output<typeof manifest>=await read("/api/manifest?snapshot_id="+m.id+"&limit=100"+(cursor?"&cursor="+cursor:""),manifest,signal);
+    if(page.snapshot_id!==m.id||page.hf_repo_id!==m.repo||page.hf_commit_sha!==m.hf_commit_sha||
+      (page.next_cursor&&(!page.files.length||page.next_cursor<=(cursor??""))))throw Error("Revision changed");
+    files.push(...page.files);
+    cursor=page.next_cursor;
+  }while(cursor&&files.length<m.file_count);
+  if(cursor||files.length!==m.file_count)throw Error("Incomplete files");
+  return files;
+}
+
+const hex=(data:ArrayBuffer)=>Array.from(new Uint8Array(data),b=>b.toString(16).padStart(2,"0")).join("");
+export async function submitRepo(repo:string){
+  const id=await crypto.subtle.generateKey("Ed25519",false,["sign","verify"]) as CryptoKeyPair;
+  const key=hex(await crypto.subtle.exportKey("raw",id.publicKey));
+  const ts=Math.floor(Date.now()/1000);
+  const nonce=hex(crypto.getRandomValues(new Uint8Array(32)).buffer);
+  const body=JSON.stringify(repo),path="/api/submit";
+  const encoder=new TextEncoder();
+  const digest=hex(await crypto.subtle.digest("SHA-256",encoder.encode(body)));
+  const message=["weight-index/v2",location.origin,"POST",path,ts,nonce,digest].join("\n");
+  const sig=hex(await crypto.subtle.sign("Ed25519",id.privateKey,encoder.encode(message)));
+  const result=await fetch(path,{method:"POST",body,credentials:"omit",redirect:"error",referrerPolicy:"no-referrer",
+    headers:{"Content-Type":"application/json",Authorization:"Ed25519 key="+key+",ts="+ts+",nonce="+nonce+",sig="+sig}});
+  return result.status;
 }

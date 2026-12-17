@@ -68,6 +68,10 @@ test("source and artifact rules reject forbidden inputs before review",()=>{
   const route="apps/web/app/api/models/route.ts";
   checkSource(route,read(route));
   assert.throws(()=>checkSource(route,read(route).replace("handleCatalog(request", "other(request")),/adapter/);
+  const panel="apps/web/app/panels.tsx";
+  checkSource(panel,read(panel));
+  for(const bad of ['fetch(target)','"https://elsewhere.invalid/"','redirect(url)'])
+    assert.throws(()=>checkSource(panel,read(panel)+bad),/Unexpected network/);
   const page="apps/web/app/page.tsx";
   assert.throws(()=>checkSource(page,"row.magnet"),/Unreviewed magnet output/);
   assert.throws(()=>checkSource(page,'"use server"'),/Unreviewed server action/);
@@ -244,7 +248,7 @@ test("pool checks the actual login and rejects elevation before the first query"
       "GRANT UPDATE(status) ON nodes TO weight_index_app",
       "GRANT UPDATE(ed25519_public_key) ON nodes TO test_web",
       "GRANT DELETE ON verification_challenges TO weight_index_app",
-      ...["profile_settings","file_checksums","models","node_backups","model_snapshots",
+      ...["snapshot_mirrors","profile_settings","file_checksums","models","node_backups","model_snapshots",
         "model_files","reservations","seeding_leases"].flatMap(table=>
           ["INSERT","UPDATE","DELETE"].map(op=>"GRANT "+op+" ON "+table+" TO weight_index_app")),
     ]) {

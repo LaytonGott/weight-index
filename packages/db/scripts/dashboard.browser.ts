@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { chromium } from "playwright";
-import { catalog, bytes } from "../../../apps/web/app/registry";
+import { catalog, bytes, stats } from "../../../apps/web/app/registry";
 import { profileSigner } from "./profile-fixture";
 import { buildBank } from "./bank";
 import { parseRevision, saveRevision } from "./huggingface";
@@ -16,6 +16,20 @@ import { testPostgres } from "./test-postgres";
 const web = resolve("../../apps/web");
 const swarm = "a".repeat(64);
 const sha = (b: Buffer) => createHash("sha256").update(b).digest("hex");
+
+test("coverage splits zero, partial and healthy counts and rejects inconsistent totals", () => {
+  assert.equal(bytes("2405600000000"),"2.4 TB");
+  const source = { models:16, models_preserved:1, models_at_risk:16,
+    snapshots_with_zero_verified_backups:15, verified_bytes:"3476072887",
+    verified_backups:1, active_seeders:0, generated_at:new Date().toISOString() };
+  assert.deepEqual(stats.parse(source).counts,{all:16,critical:15,at_risk:1,healthy:0});
+  assert.deepEqual(stats.parse({...source,models:0,models_preserved:0,models_at_risk:0,
+    snapshots_with_zero_verified_backups:0,verified_bytes:"0",verified_backups:0}).counts,
+    {all:0,critical:0,at_risk:0,healthy:0});
+  for (const change of [{models_preserved:2},{models_at_risk:14},{models_at_risk:17}]) {
+    assert.throws(() => stats.parse({...source,...change}));
+  }
+});
 
 async function seed({ db, pool }: Awaited<ReturnType<typeof testPostgres>>, origin:string) {
   const member = profileSigner();
@@ -106,7 +120,7 @@ test("browser projection strips links and fails closed on hostile API fields", (
       {magnet:snapshot.magnet.replace(swarm,swarm.toUpperCase())},{magnet:snapshot.magnet+"&tr=forbidden"},{magnet:"javascript:alert(1)"},{active_seeders:undefined}]
       .map(fields => ({...entry,snapshots:[{...snapshot,...fields}]})),
   ]) assert.equal(project(altered).seeders,undefined);
-  for (const altered of [{...entry,redistribution_allowed:"true"},{...entry,snapshots:[snapshot,snapshot]},
+  for (const altered of [{...entry,hf_repo_id:"Org/x;bad"},{...entry,redistribution_allowed:"true"},{...entry,snapshots:[snapshot,snapshot]},
     ...[{sealed_at:null},{id:"$(command)"},{total_bytes:"-2"}]
       .map(fields => ({...entry,snapshots:[{...snapshot,...fields}]})),
   ]) assert.throws(() => project(altered));
@@ -139,6 +153,9 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
         });
         const button = (name:string) => page.getByRole("button",{name,exact:true});
         const dialog = page.getByRole("dialog");
+        async function capture(name: string) {
+          if (process.env.UI_CAPTURE === "1") await page.screenshot({path:join(web,`.next/${name}.png`)});
+        }
         const text = (value:string) => page.getByText(value,{exact:true}).waitFor();
         const lock = await pg.pool.connect();
         try {
@@ -148,24 +165,44 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
           await text("Loading models...");
         } finally { await lock.query("ROLLBACK"); lock.release(); }
         await page.getByText("No models yet").waitFor();
+        assert.equal(await button("All").getAttribute("aria-pressed"),"true");
+        assert.equal(await page.getByLabel("Sort models").inputValue(),"copies");
         t.diagnostic("Loaded empty registry");
         await pg.pool.query("REVOKE SELECT ON models FROM weight_index_app");
         await page.getByRole("button",{name:/Refresh registry/}).click();
         await page.getByText("Could not load the registry.").waitFor();
-        await page.getByText("Statistics unavailable.").waitFor();
         await pg.pool.query("GRANT SELECT ON models TO weight_index_app");
         const contributor=await seed(pg,origin);
         await button("Try again").click();
         await button("Shared, Example/Shared").waitFor();
-        await button("Retry").click();
+        await page.getByRole("button",{name:/Refresh registry/}).click();
         await text("4 verified backups");
-        assert.deepEqual(await page.locator(".card strong").allTextContents(),["16.4 KB","2","3","1"]);
+        assert.deepEqual(await page.locator(".network li").allTextContents(),
+          ["4 verified backups","16.4 KB verified storage","1 active seeder"]);
+        assert.deepEqual((await page.locator("tbody .status").allTextContents()).sort(),
+          ["At risk","Critical","Critical","Healthy"]);
+        // All, Needs copies (fewer than 3 verified), Shareable (MIT and Apache fixtures).
+        assert.deepEqual(await page.locator(".filters span").allTextContents(),["4","3","3"]);
+        await text("4 models · 16.4 KB total");
         await button("Shared, Example/Shared").waitFor();
         assert.equal(await page.locator("tbody tr").count(),4);
-        assert.equal(await page.locator("tr").filter({hasText:"Shared"}).locator(".seeds").textContent(),"1");
+        assert.equal(await page.locator("tr").filter({hasText:"Shared"}).locator(".seeds").innerText(),"1 seeder");
+        // Seeders only show for shareable models that have at least one.
+        assert.equal(await page.locator("tr").filter({hasText:"Restricted"}).locator(".seeds").count(),0);
+        assert.equal(await page.locator(".segments .filled").count(),4);
         if (process.env.UI_CAPTURE === "1") await page.screenshot({path:join(web,".next/desktop.png")});
         const focused = async (name:string) => assert.ok(await button(name).evaluate(el => el === document.activeElement),name);
+        const search = page.getByRole("textbox",{name:"Search models"});
+        await page.keyboard.press("/");
+        assert.ok(await search.evaluate(el => el === document.activeElement));
+        await page.keyboard.type("Example/");
+        assert.equal(await search.inputValue(),"Example/");
+        await button("Clear search").click();
+        assert.ok(await search.evaluate(el => el === document.activeElement));
         await button("Recent activity").click();
+        await page.keyboard.press("/");
+        await focused("Close");
+        assert.equal(await search.inputValue(),"");
         const handle = "Contributor " + contributor.profile_id.slice(0,13);
         await button(handle).waitFor();
         assert.equal(await dialog.locator("li").count(),1);
@@ -189,33 +226,66 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
         await button("All activity").click();
         await text("No public proofs to show.");
         await button("Close").click();
-        await button("All models").focus();
+        await search.focus();
         await page.keyboard.press("Tab");
-        await focused("Critical");
+        await focused("Your node");
+        const sort = page.getByLabel("Sort models");
+        await sort.focus();
         await page.keyboard.press("Tab");
-        await focused("At risk");
+        await focused("All");
+        await page.keyboard.press("Tab");
+        await focused("Needs copies");
+        await page.keyboard.press("Tab");
+        await focused("Shareable");
         await page.keyboard.press("Space");
         await button("Restricted, Example/Restricted").waitFor({state:"detached"});
         await button("Shared, Example/Shared").waitFor();
-        assert.equal(await page.locator("tbody tr").count(),1);
+        assert.equal(await page.locator("tbody tr").count(),3);
         const row = button("Shared, Example/Shared");
-        await page.keyboard.press("Tab");
-        await focused("Healthy");
-        await page.keyboard.press("Tab");
-        assert.ok(await page.getByRole("textbox").evaluate(el => document.activeElement === el));
+        await sort.selectOption("most");
+        assert.equal(await page.locator("tbody tr .identity button").first().textContent(),"Shared");
+        await button("Shareable").focus();
         await page.keyboard.press("Tab");
         await focused("Shared, Example/Shared");
         await page.keyboard.press("Enter");
         await dialog.waitFor();
         const checksum = sha(Buffer.alloc(4096,7));
-        await text(checksum);
+        const file = dialog.locator(".manifest summary").first();
+        await file.waitFor();
+        assert.equal(await dialog.locator("code:visible").count(),4);
+        await capture("details");
         await focused("Close");
         await page.keyboard.press("Tab");
-        await focused("Copy magnet");
-        await page.keyboard.press("Tab");
-        await focused("Copy command");
+        await focused("Copy pull command");
+        await page.keyboard.press("Enter");
+        assert.match(await page.evaluate(()=>navigator.clipboard.readText()),/^weight-index pull Example\/Shared --registry .* --out /);
+        await button("Copy download command").focus();
+        await page.keyboard.press("Enter");
+        const download = await page.evaluate(() => navigator.clipboard.readText());
         assert.ok(await dialog.evaluate(el => el.contains(document.activeElement)));
-        assert.equal(await dialog.locator("li").textContent(), "fixture.bin (4.1 KB)" + checksum);
+        await capture("verify");
+        for (const bad of ["0","1e5"]) {
+          await dialog.getByLabel(/Available space/).fill(bad);
+          assert.equal(await button("Copy verification commands").count(),0);
+        }
+        await dialog.getByLabel(/Available space/).fill("75");
+        await button("Copy verification commands").click();
+        const command = await page.evaluate(() => navigator.clipboard.readText());
+        await dialog.getByText("Revision details").click();
+        await button("Copy snapshot ID").click();
+        const id = await page.evaluate(() => navigator.clipboard.readText());
+        assert.match(id,/^[a-f0-9-]{36}$/);
+        assert.equal(download,"hf download Example/Shared --revision "+"b".repeat(40)+" --local-dir ./model-"+id);
+        assert.equal(command.replaceAll("\r\n","\n"),["weight-index init","weight-index register --registry "+origin+" --bytes 75000000000",
+          "weight-index verify --registry "+origin+" --snapshot "+id+" --root ./model-"+id].join("\n"));
+        await file.focus();
+        await page.keyboard.press("Enter");
+        await text(checksum);
+        assert.equal(await dialog.locator(".manifest li details").textContent(), "fixture.bin (4.1 KB)" + checksum);
+        assert.equal(await dialog.getByRole("link",{name:"Download file",exact:true}).getAttribute("href"),
+          "https://huggingface.co/Example/Shared/resolve/"+"b".repeat(40)+"/fixture.bin?download=true");
+        await button("Copy SHA-256").click();
+        assert.equal(await page.evaluate(() => navigator.clipboard.readText()),checksum);
         await button("Copy magnet").click();
         await text("Magnet copied");
         assert.equal(await page.evaluate(() => navigator.clipboard.readText()), "magnet:?xt=urn:btmh:1220"+swarm);
@@ -227,22 +297,23 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
         await pg.pool.query("GRANT SELECT ON models TO weight_index_app");
         await pg.pool.query("UPDATE models SET redistribution_allowed=false WHERE hf_repo_id='Example/Shared'");
         await button("Copy magnet").click();
-        await text("Retrieval unavailable for this revision.");
+        await text("No BitTorrent magnet available.");
         assert.equal(await page.evaluate(() => navigator.clipboard.readText()),"untouched");
         assert.equal(await button("Copy magnet").count(),0);
         assert.doesNotMatch(await page.content(),/magnet:\?|bt_v2_infohash|expected_digest|ed25519_public_key/);
         await page.keyboard.press("Escape");
         await dialog.waitFor({state:"detached"});
         assert.ok(await row.evaluate(el => document.activeElement === el));
-        await button("Healthy").click();
+        await button("All").click();
         await button("Restricted, Example/Restricted").click();
-        await text("Retrieval unavailable for this revision.");
+        await text("Verification only. Direct mirrors disabled by model license.");
+        assert.equal(await button("Copy pull command").count(),0);
         assert.equal(await button("Copy magnet").count(),0);
         await button("Close").click();
-        await button("Critical").click();
         await button("Unpublished, Lab/Unpublished").click();
         assert.equal(await button("Copy magnet").count(),0);
         await text("Waiting for 6 trusted checksums.");
+        assert.equal(await button("Copy verification commands").count(),0);
         await button("Next files").waitFor();
         await pg.pool.query("REVOKE SELECT ON model_files FROM weight_index_app");
         await button("Next files").focus();
@@ -255,7 +326,16 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
         assert.ok(await dialog.locator("#files").evaluate(el => el===document.activeElement));
         assert.equal(await dialog.locator("li").count(),2);
         await button("Close").click();
-        const search = page.getByRole("textbox",{name:"Search models"});
+        await page.setViewportSize({width:320,height:800});
+        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+        await capture("finder-320");
+        await button("Shared, Example/Shared").click();
+        await dialog.getByText("Revision details").click();
+        await button("Copy repository").click();
+        assert.equal(await page.evaluate(() => navigator.clipboard.readText()),"Example/Shared");
+        await page.evaluate(() => navigator.clipboard.writeText("untouched"));
+        await page.setViewportSize({width:1280,height:720});
+        await button("Close").click();
         await search.fill("bad input");
         await text("Use a publisher or model ID without spaces.");
         await search.fill("notfound");
@@ -271,18 +351,34 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
           await page.setViewportSize({width,height:800});
           const fits = () => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
           assert.ok(await fits());
-          const bounds = await page.locator("tbody tr, .cards, .card, .tools").evaluateAll(items =>
+          const bounds = await page.locator("tbody tr, .network, .sync, .search, .filters, .heading, .tools").evaluateAll(items =>
             items.map(el => el.getBoundingClientRect().right <= innerWidth && el.scrollWidth <= el.clientWidth));
           assert.equal(bounds.length,10);
           assert.ok(bounds.every(Boolean));
           if (process.env.UI_CAPTURE === "1") await page.screenshot({path:join(web,`.next/mobile-${width}.png`),fullPage:true});
-          await button("Contribute").click();
+          assert.equal(await page.locator("tr").filter({hasText:"Shared"}).locator(".seeds").count(),0);
+          await button("Docs").click();
+          await dialog.getByText("Which models need help?").waitFor();
+          await dialog.getByRole("button",{name:"Contribute storage"}).click();
+          await dialog.getByLabel(/Available space/).waitFor();
+          await capture("setup-"+width);
+          await button("Close").click();
+          await button("Your node").click();
           await dialog.waitFor();
           assert.ok((await dialog.innerText()).includes("register --registry "+origin+" --bytes"));
           assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth));
           await button("Close").click();
           await button("Shared, Example/Shared").click();
-          await text("Retrieval unavailable for this revision.");
+          await text("Verification only. Direct mirrors disabled by model license.");
+          await capture("details-"+width);
+          assert.equal(await dialog.locator(".segments").evaluate(el => el.getBoundingClientRect().width),28);
+          assert.equal(await button("Copy download command").count(),0);
+          await button("Copy verification commands").waitFor();
+          assert.ok(await dialog.locator(".panel-body").evaluate(el => el.scrollWidth <= el.clientWidth));
+          await button("Copy commit").waitFor();
+          await file.click();
+          await text(checksum);
+          assert.ok(await dialog.locator(".panel-body").evaluate(el => el.scrollWidth <= el.clientWidth));
           assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth));
           await button("Close").click();
         }
@@ -291,9 +387,11 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
         await pg.pool.query("UPDATE models SET redistribution_allowed=true WHERE hf_repo_id='Example/Shared'");
         await pg.pool.query("UPDATE models SET bt_v2_infohash=$1 WHERE hf_repo_id='Example/Shared'",[swarm]);
         await refresh.click();
-        await page.locator(".seeds").filter({hasText:"0"}).waitFor({state:"attached"});
+        await page.locator("tr").filter({hasText:"Shared"}).locator(".download").waitFor();
+        assert.equal(await page.locator("tr").filter({hasText:"Shared"}).locator(".seeds").count(),0);
         assert.ok(await refresh.evaluate(el => el===document.activeElement));
         await row.click();
+        await file.click();
         await text(checksum);
         const repo = "Example/Shared";
         await saveRevision(pg.db,parseRevision({repo,originCountry:"US"}, {
@@ -301,7 +399,7 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
           siblings:[{rfilename:"file",size:1,blobId:"d".repeat(40),lfs:{size:1,sha256:sha(Buffer.from("x"))}}],
         }));
         await button("Copy magnet").click();
-        await text("Retrieval unavailable for this revision.");
+        await text("No BitTorrent magnet available.");
         assert.equal(await page.evaluate(() => navigator.clipboard.readText()),"untouched");
         await button("Close").click();
         await row.click();
@@ -310,24 +408,37 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
         await refresh.click();
         await text("3 verified backups");
         await row.click();
+        await dialog.getByText("Revision details").click();
         await text("c".repeat(40));
+        await file.click();
         await text(sha(Buffer.from("x")));
         assert.equal(await button("Copy magnet").count(),0);
         await button("Close").click();
         for (let i=0; i<7; i++) {
           const repo = "Page/Model-" + i;
+          const content = Buffer.alloc(2+i,7);
           await saveRevision(pg.db,parseRevision({repo,originCountry:"US"}, {
-            id:repo,sha:"e".repeat(40),siblings:[{rfilename:"file",size:1,blobId:"d".repeat(40),
-              lfs:{size:1,sha256:sha(Buffer.from("x"))}}],
+            id:repo,sha:"e".repeat(40),siblings:[{rfilename:"file",size:content.length,blobId:"d".repeat(40),
+              lfs:{size:content.length,sha256:sha(content)}}],
           }));
         }
         await page.getByRole("button",{name:/Refresh registry/}).click();
         await button("Next").waitFor();
-        const rows = page.locator("tbody tr button");
+        const rows = page.locator("tbody tr .identity button");
         const first = await rows.allTextContents();
         assert.equal(first.length,10);
         await rows.last().focus();
         await page.keyboard.press("Tab");
+        const familyLink=page.locator("tbody tr").last().locator(".family-link");
+        if(await familyLink.count()){
+          assert.ok(await familyLink.evaluate(el=>el===document.activeElement));
+          await page.keyboard.press("Tab");
+        }
+        const downloadButton=page.locator("tbody tr").last().locator(".download");
+        if(await downloadButton.count()){
+          assert.ok(await downloadButton.evaluate(el=>el===document.activeElement));
+          await page.keyboard.press("Tab");
+        }
         await focused("Next");
         await page.keyboard.press("Enter");
         await page.locator("tbody tr").first().waitFor();
@@ -338,7 +449,99 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
         await button("Next").waitFor();
         await page.locator("tbody tr").nth(9).waitFor();
         assert.deepEqual(await rows.allTextContents(),first);
+        await sort.selectOption("smallest");
+        assert.equal(await rows.first().textContent(),"Shared");
+        assert.deepEqual((await rows.allTextContents()).slice(1,8),Array.from({length:7},(_,i)=>"Model-"+i));
+        await sort.selectOption("largest");
+        assert.equal(await page.locator("th[aria-sort=descending]").count(),1);
+        await button("Next").click();
+        assert.deepEqual(await rows.allTextContents(),["Shared"]);
+        await sort.selectOption("copies");
+        assert.equal(await rows.count(),10);
+        assert.ok(!(await rows.allTextContents()).includes("Restricted"));
+        await sort.selectOption("most");
+        assert.equal(await rows.first().textContent(),"Restricted");
+        await page.locator("tbody tr").first().click({position:{x:16,y:16}});
+        await dialog.getByText("Revision details").click();
+        await text("Example/Restricted");
+        await button("Close").click();
+        // Synthetic sizes make the ten logo cases sort together. Only the one-byte fixture has a trusted digest.
+        const samples = [
+          ["deepseek-ai/DeepSeek-V3-Base","deepseek-color", 670, "deepseek"],
+          ["Qwen/Qwen2.5-72B","qwen-color", 144, "qwen"],
+          ["meta-llama/Llama-3.1-70B","meta-color", 140, "llama3.1"],
+          ["mistralai/Mixtral-8x22B-v0.1","mistral-color", 281, "apache-2.0"],
+          ["google/gemma-2-27b","gemma-color", 54, "gemma"],
+          ["LiquidAI/LFM3-1.7B","liquid", 3.4, "lfm1.0"],
+          ["mistralai/Mistral-7B-v0.3","mistral-color", 14, "apache-2.0"],
+          ["meta-llama/Llama-3.2-3B","meta-color", 6, "llama3.2"],
+          ["Qwen/Qwen2.5-7B","qwen-color", 15, "apache-2.0"],
+          ["deepseek-ai/DeepSeek-V2-Lite","deepseek-color", 32, "deepseek"],
+          ["google-other/Other",null,0,"apache-2.0"],
+        ] as const;
+        for (const [repo,,size,license] of samples) {
+          await saveRevision(pg.db,parseRevision({repo,originCountry:"US"}, {
+            id:repo,sha:"f".repeat(40),cardData:{license},siblings:[
+              {rfilename:"file",size:1,blobId:"e".repeat(40),lfs:{size:1,sha256:sha(Buffer.from("x"))}},
+              {rfilename:"fixture",size:size*1_000_000_000,blobId:"d".repeat(40)},
+            ],
+          }));
+        }
+        await search.fill("google");
+        await button("Other, google-other/Other").waitFor();
+        assert.equal(await page.locator("tbody tr").count(),2);
+        assert.equal(await page.locator("tr").filter({hasText:"google-other"}).locator(".avatar img").count(),0);
+        assert.equal(await page.locator("tr").filter({hasText:"gemma-2-27b"}).locator(".avatar img").count(),1);
+        await search.fill("Mixtral");
+        await button("Mixtral-8x22B-v0.1, mistralai/Mixtral-8x22B-v0.1").waitFor();
+        await search.fill("");
+        await button("Refresh registry").click();
+        await button("Next").waitFor();
+        await sort.selectOption("largest");
+        for (const [repo,logo] of samples) {
+          if (!logo) continue;
+          const row = page.getByRole("row").filter({has:button(repo.split("/")[1] + ", " + repo)});
+          const image = row.locator(".avatar img");
+          assert.equal(await image.getAttribute("src"), "/logos/" + logo + ".svg");
+          await image.evaluate(async el => { await (el as HTMLImageElement).decode(); });
+        }
+        await sort.evaluate(el => (el as HTMLElement).blur());
+        for (const width of [320,390,768,791,961,1151,1440]) {
+          await page.setViewportSize({width,height:850});
+          if (process.env.UI_CAPTURE === "1" && [320,390,768,1440].includes(width)) {
+            await page.evaluate(() => window.scrollTo(0,0));
+            await page.screenshot({path:join(web,`.next/registry-${width}.png`)});
+          }
+          assert.deepEqual(await page.locator(".top .wrap, .heading, .network, .sync, .filters, .search, .tools, tbody tr, .identity").evaluateAll(
+            els => els.filter(el => el.scrollWidth > el.clientWidth || el.getBoundingClientRect().right > innerWidth)
+              .map(el => el.className)),[],`Overflow at ${width}px`);
+        }
+        for (const width of [1440,390,320]) {
+          await page.setViewportSize({width,height:850});
+          await button("LFM3-1.7B, LiquidAI/LFM3-1.7B").click();
+          await file.waitFor();
+          await dialog.locator(".avatar img").evaluate(el => (el as HTMLImageElement).decode());
+          assert.equal(await dialog.locator(".avatar img").getAttribute("src"),"/logos/liquid.svg");
+          await text("Waiting for 1 trusted checksum.");
+          await capture("liquid-"+width);
+          assert.ok(await dialog.locator(".panel-body").evaluate(el => el.scrollWidth <= el.clientWidth));
+          await button("Close").click();
+        }
+        await page.goto(origin+"/models/Qwen/Qwen2.5-72B");
+        await page.getByText("GPU memory by context").waitFor();
+        await page.getByText("Q4_K_M",{exact:false}).first().waitFor();
+        assert.equal(await page.locator(".memory tbody tr").count(),4);
+        assert.deepEqual(await page.locator(".memory th:visible").allTextContents(),["Weights","4K","8K","32K"]);
+        await capture("model-page");
+        assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
         assert.deepEqual(problems,[]);
+        const form=await browser.newPage();
+        form.setDefaultTimeout(10000);
+        await form.goto(origin+"/submit");
+        await form.getByLabel("Hugging Face URL").fill("https://huggingface.co/Qwen/Qwen2.5-72B");
+        await form.getByRole("button",{name:"Submit model"}).click();
+        await form.getByText("This repository is in the registry.",{exact:false}).waitFor();
+        await form.close();
       } finally { await browser.close(); }
     } finally {
       if (server.connected) server.disconnect();

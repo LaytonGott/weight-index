@@ -4,7 +4,7 @@ import { test } from "node:test";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import paged from "../../../fixtures/manifest-page.json";
 import fixture from "../../../fixtures/manifest.json";
-import { catalogRead } from "../catalog";
+import { catalogRead, exportCatalog } from "../catalog";
 import { parseRevision, saveRevision } from "./huggingface";
 import { testPostgres } from "./test-postgres";
 
@@ -159,6 +159,14 @@ test("bounded catalog pages, exact totals and retrieval revocation", async t => 
   // Publishing a new hash invalidates any reports from the previous swarm.
   assert.equal((await get("stats")).active_seeders,0);
   await pool.query("UPDATE models SET active_seeders=2 WHERE bt_v2_infohash=$1",[hash]);
+  const exported=await exportCatalog(app);
+  assert.match(exported.headers.get("cache-control")??"",/s-maxage/);
+  const lines=(await exported.text()).trim().split("\n");
+  assert.equal(lines.length,2);
+  for(const line of lines){
+    assert.doesNotMatch(line,/mirror|magnet|node_id|nonce|infohash|expected_digest/);
+    assert.equal(JSON.parse(line).files.length,2);
+  }
   const first = await get("models","?limit=1");
   assert.equal(first.models.length,1);
   assert.equal(first.next_cursor,first.models[0].id);

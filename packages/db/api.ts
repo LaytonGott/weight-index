@@ -1,4 +1,5 @@
-import { and, eq } from "drizzle-orm";
+import { fetchRevision } from "./scripts/huggingface";
+import { and, eq, sql } from "drizzle-orm";
 import { drizzle, type NodePgDatabase } from "drizzle-orm/node-postgres";
 import { Pool, type ClientBase } from "pg";
 import { admitWrite, capacityFrom, publicNodeFields } from "./auth";
@@ -20,11 +21,14 @@ const webGrants = [
   "EXECUTE issue_challenge(text,uuid)", "EXECUTE lock_challenge(text,uuid)",
   "EXECUTE finish_challenge(text,uuid,text,boolean)", "EXECUTE assignment(text,text,uuid)",
   "EXECUTE seeding_report(text,uuid,text)", "EXECUTE backup_action(text,text,uuid)", "EXECUTE profile_setting(text,uuid,boolean)",
-  "EXECUTE recent_activity(uuid)",
+  "EXECUTE recent_activity(uuid)", "SELECT active_mirrors", "EXECUTE advertise_mirror(text,uuid,text,text)",
 ];
 
 export async function checkWebRole(client:ClientBase) {
   await client.query("SET search_path TO pg_catalog, public, pg_temp");
+  // During a rolling upgrade the index procedure may not yet be installed.
+  const grant="EXECUTE submit_repository(text,uuid,jsonb)";
+  const installed=await client.query("SELECT to_regprocedure('public.submit_repository(text,uuid,jsonb)') IS NOT NULL AS ready");
   const {rows}=await client.query(`
     WITH principals AS (
       SELECT * FROM pg_roles WHERE rolname IN (session_user,current_user,'weight_index_app')
@@ -62,7 +66,7 @@ export async function checkWebRole(client:ClientBase) {
         OR EXISTS (SELECT FROM pg_type WHERE typnamespace='public'::regnamespace AND typowner=r.oid)) AND
       NOT EXISTS (SELECT FROM rights WHERE grantee<>'weight_index_app'::regrole
         OR is_grantable OR permission<>ALL($1::text[])) AND
-      NOT EXISTS (SELECT unnest($1::text[]) EXCEPT SELECT permission FROM rights) AS safe`,[webGrants]);
+      NOT EXISTS (SELECT unnest($1::text[]) EXCEPT SELECT permission FROM rights) AS safe`,[installed.rows[0]?.ready?[...webGrants,grant]:webGrants]);
   if(rows[0]?.safe!==true) {
     console.error("Unsafe web database role");
     throw new Error("Unsafe web database role");
@@ -78,7 +82,9 @@ export function database(scope: "writes" | "catalog" | "activity" = "writes") {
   const pool = new Pool({
     onConnect:checkWebRole,
     connectionString, max: scope === "activity" ? 1 : scope === "catalog" ? 2 : 8,
-    connectionTimeoutMillis: scope === "writes" ? 3000 : 1000, statement_timeout: 5000,
+    // A sleeping database can take a few seconds to accept a new connection.
+    // One second turned those wakeups into 503s on public reads.
+    connectionTimeoutMillis: scope === "writes" ? 3000 : 4000, statement_timeout: 5000,
   });
   pool.on("error", () => console.error("Database connection lost"));
   return connections[scope] = drizzle(pool);
@@ -156,4 +162,32 @@ export async function handleNodeWrite(request: Request, target: NodeTarget) {
     console.error("Node API write failed");
     return failure(503, "service_unavailable");
   }
+}
+
+export async function submit(db:NodePgDatabase,origin:string,request:Request){
+  const signed=await signedJson(db,origin,request,"/api/submit");
+  if(signed instanceof Response)return signed;
+  const repo=typeof signed.data==="string"?signed.data:"";
+  if(repo.length>96 || !/^[a-zA-Z0-9][\w.-]*\/[a-zA-Z0-9][\w.-]*$/.test(repo))return failure(400,"invalid_repository");
+  const queue=async(token:string|null,record:unknown=null)=>{
+    const {rows}=await db.execute<{state:string}>(sql`SELECT submit_repository(${repo},${token}::uuid,${record?JSON.stringify(record):null}::jsonb) state`);
+    return rows[0]!.state;
+  };
+  const ticket=await queue(null);
+  if(ticket==="limited")return failure(429,"rate_limited");
+  if(ticket==="pending")return failure(409,"already_requested");
+  if(ticket!=="existing"){
+    let rev;
+    try{rev=await fetchRevision({repo,originCountry:""},undefined,true);}
+    catch{await queue(ticket);return failure(422,"public_model_unavailable");}
+    const result=await queue(ticket,rev);
+    if(result!=="indexed"&&result!=="existing")return failure(422,"unsupported_manifest");
+  }
+  return Response.json({repo,status:ticket==="existing"?"existing":"indexed"},{headers});
+}
+export async function handleSubmit(request:Request){
+  try{
+    if(process.env.REGISTRY_ORIGIN)return await submit(database(),process.env.REGISTRY_ORIGIN,request);
+  }catch{console.error("Submission failed");}
+  return failure(503,"service_unavailable");
 }

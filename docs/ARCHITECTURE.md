@@ -20,7 +20,7 @@ It is a ledger, not a mirror. See the hard rules in `AGENTS.md`.
 
 - Hosting, caching, serving, proxying or relaying weight bytes.
 - Central trackers, peer lists, registry participation in DHT or swarms, torrent file hosting, web seeds and IPFS pins.
-- Any PII: emails, real names, IP addresses, locations, user agents, hostnames.
+- Any PII: emails, real names, IP addresses, locations, user agents, private hostnames. Advertised public mirror domains are permitted.
 
 ## Repository layout
 
@@ -75,7 +75,7 @@ Defined in `packages/db/schema.ts`.
 
 - A snapshot is created from the Hugging Face API for one exact commit (`/api/models/{repo}/tree/{commit}` or equivalent). Branch names like `main` are resolved to a commit first and never stored as the pin.
 - **LFS files**: the Hugging Face LFS pointer carries the file's SHA-256 (`lfs.sha256` in the revision API, `lfs.oid` in the tree API) and size. We store it as `sha256` with `sha256_source = 'hf_lfs'`.
-- **Non-LFS files** (config.json, tokenizer files, README): Hugging Face exposes only the git blob SHA-1. We store that in `git_blob_sha1` and leave `sha256 = NULL`. A trusted verifier may later download the file from the pinned commit, hash it and set `sha256_source = 'verifier'` **before the snapshot is sealed**. We never invent, guess or accept a node's claimed SHA-256.
+- **Non-LFS files** (config.json, tokenizer files, README): Hugging Face exposes only the git blob SHA-1. We store that in `git_blob_sha1` and leave `sha256 = NULL`. The private importer verifies the pinned Git blob and appends its SHA-256 to file_checksums. Sealed rows never change. We never invent, guess or accept a node's claimed SHA-256.
 - A Git blob SHA-1 check is a consistency check against the pinned commit. It has no collision detection. The operator must independently trust the provenance of the originals before computing supplemental SHA-256 values.
 - After sealing, a verifier that validates the pinned Git blob may append a SHA-256 in `file_checksums`. Read `coalesce(model_files.sha256, file_checksums.sha256)` with a left join. Only the verifier role may insert supplemental hashes.
 - The model row holds the latest observed metadata. Use snapshot fields for historical license information. Repository IDs cannot change.
@@ -142,6 +142,13 @@ Migration 0009 creates separate NOLOGIN roles on a dedicated cluster. Only the v
 3. Once the complete tree matches, add missing non-LFS SHA-256 records and all challenges in a single transaction. A conflict or failed insert rolls back all new records. A repeat run adds fresh tuples. No unsealed or partial snapshot is eligible.
 4. The API can issue an unused bank entry only once. Do not expose the expected digest. The legacy `origin_range` schema value does not enable online fetching.
 
+### Remote operator
+The private importer reads non-LFS files (up to 64 MiB) at the sealed commit and checks their size and Git blob SHA-1 before computing supplemental SHA-256. Use pnpm ingest:hf --pinned to preserve current pins. pnpm bank:remote [owner/model] [depth] reads the same Git blobs and random 4 KiB LFS ranges, four per nonempty file by default. It publishes a complete batch atomically. Run with trusted operator access only. Neither command runs in the web app.
+
+This mode trusts HF and its HTTPS CDN for the returned ranges. The pinned commit and linked LFS hash bind the resolver response. They cannot authenticate an individual range against a whole-file SHA-256. Require 206 with exact coordinates, size and body length. Never forward HF_TOKEN on redirects. Use the local verifier for independent full-file validation.
+
+Migration 0024 extends verified_backup_counts with bank_ready, exposed on each catalog snapshot. It requires checksums and an unused reference per nonempty file after reserving a renewal for recent holders. It conveys no private tuples, does not reserve capacity and can change before issuance. Existing CLI clients ignore this additive field and check each challenge directly. Migration 0029 adds a partial index on passed challenges by file and response time. bank_ready checks for a recent pass on every file, and without the index each check scanned the whole challenge table. The catalog query also materializes verified_backup_counts once per statement in a CTE. Joined directly, the planner reran the view for every row, so a page took about 6 seconds and often hit the 5 second statement timeout.
+
 Never trusted as a reference: another node's answer, a majority of nodes, the challenged node's own claim, or a digest derived from metadata.
 
 ### Fail closed
@@ -149,14 +156,15 @@ Never trusted as a reference: another node's answer, a majority of nodes, the ch
 - An empty bank means **no challenge is issued**. `/api/challenges/request` returns `409 no_trusted_reference`.
 - Any challenge row without `expected_digest` can only have status `unverifiable` (enforced by a DB check). It is never `banked`, `issued`, `passed` or `failed`.
 - Unverifiable, expired, malformed and unsigned results never count as passes.
-- Default depth is 500 per nonempty file per run. Replenish a low bank from trusted local originals. Without those originals verification ends when the bank runs out.
+- Default depth is 500 per nonempty file per run. Replenish a low bank from trusted local originals. Remote replenishment also requires continued origin access.
 
 ## Backup counts
 
 - A `node_backups` row is **verified** when its latest issued challenge passed, it passed within the last 30 days, and it has no failure since.
 - A node counts toward a snapshot only if it has a verified backup of **every nonempty** file in that snapshot and there is at least one such file.
 - **Verified independent backup count** for a snapshot = number of distinct active Ed25519 identities meeting that bar. Distinct keys cannot prove distinct people or hardware.
-- A withdrawal ends a copy at once. Passes on challenges issued at or before `withdrawn_at` no longer count, reserve budget or allow pass reuse. Only a later challenge counts the copy again.
+- A withdrawal ends a copy at once. Passes on challenges issued at or before `withdrawn_at` no longer count, reserve budget, allow pass reuse, or make the key a recent holder that holds back the renewal draw (in issuance, `bank_ready` and recommendations). Only a later challenge counts the copy again.
+- A withdrawal does not reset the renewal cooldown. Once a key has withdrawn a file, it gets at most three draws for that file in any 168 hours, so withdraw and re-prove loops cannot use up a file's finite bank. Migration 0030 adds withdrawals.
 - Read counts from the `verified_backup_counts` view. It requires active nodes, claims and recent passes on the latest issued challenges. The claim status alone carries no authority. An open challenge disqualifies the file until it passes. Retire nodes instead of deleting them.
 - Restrict writes to challenge references and outcomes to trusted services. Runtime roles must never own tables or have DDL or TRUNCATE privileges.
 
@@ -248,7 +256,7 @@ Send only `reservation_id`. Success returns 200 with `released` equal to that ID
 
 ### POST /api/backups/list
 
-Sign `{}`. Success returns 200 with decimal strings `capacity_bytes` and `committed_bytes`, integer `total_holdings` and up to 200 `holdings`, most widely held first. Each holding has `snapshot_id`, `hf_repo_id`, decimal strings `committed_bytes` and `total_bytes`, integer `verified_copies` (all active keys, including this one) and booleans `complete`, `current` and `planned`. A holding is any snapshot with files in this key's committed budget. Responses are private and never cached. They never include other keys, nonces or digests.
+Sign `{}`, or `{"snapshot_id":"<uuid>"}` to also include that snapshot when the key holds or plans it. Success returns 200 with decimal strings `capacity_bytes` and `committed_bytes`, integer `total_holdings` and up to 200 `holdings`, most widely held first, plus the named snapshot (201 at most). Each holding has `snapshot_id`, `hf_repo_id`, decimal strings `committed_bytes` and `total_bytes`, integer `verified_copies` (all active keys, including this one) and booleans `complete`, `current` and `planned`. A holding is any snapshot with files in this key's committed budget. Responses are private and never cached. They never include other keys, nonces or digests.
 
 ### POST /api/backups/withdraw
 
@@ -318,7 +326,7 @@ Filter with `snapshot_id` for one current UUID, `q` for a case-insensitive liter
     "snapshots": [{
       "id": "uuid", "hf_commit_sha": "<40 hex>", "sealed_at": "2026-12-01T00:00:00.000Z",
       "license_type": "mit", "license_name": "mit", "origin_country": "US",
-      "file_count": 12, "total_bytes": "15000000000", "files_missing_sha256": 3,
+      "file_count": 12, "total_bytes": "15000000000", "files_missing_sha256": 3, "bank_ready": false,
       "verified_backup_count": 2
     }]
   }],
@@ -326,7 +334,17 @@ Filter with `snapshot_id` for one current UUID, `q` for a case-insensitive liter
 }
 ```
 
-The single current snapshot may also include `bt_v2_infohash`, `magnet` and `active_seeders` through the shared retrieval projection. Omit all three if the gate fails. Never expose direct file URLs, node identities or remaining challenge inventory.
+The single current snapshot may also include `bt_v2_infohash`, `magnet` and `active_seeders` through the shared retrieval projection. Omit all three if the gate fails. Never expose private addresses, node identities or remaining challenge inventory.
+
+### Community retrieval
+
+GET /api/models/{model UUID} returns the same projected object as the list. Eligible snapshots include mirrors (up to eight verified HTTPS directory URLs) and, only with a published BEP-52 hash, magnet_uri as an alias of magnet. No mirror or magnet fields are returned for restricted, gated, custom or mismatched licenses. LFM 1.0 remains verification-only. API responses are uncached. The UI may copy a freshly checked magnet on explicit request.
+
+POST /api/mirrors requires the existing v2 signature, replay and quota checks. Send snapshot_id, mirror_url and optional provider_label. Only advertise a public directory you control. No credentials, private hosts, query strings or redirects. HTTP 202 means pending. A new submission replaces the key's previous advertisement for this snapshot and invalidates verification. Unsupported pins return 409. The web role can submit via advertise_mirror and read active_mirrors. It cannot see the queue or publish a mirror.
+
+Run pnpm mirror:verify <advertisement-uuid> only on a separate trusted verifier workstation with the verifier database login. Select pending IDs from snapshot_mirrors. It streams every file over HTTPS to a local digest, checks lengths and pinned SHA-256 values, and rechecks the current pin and ad identity before publishing. Recheck within seven days. The verifier and pull client require public IPv4 and reject redirects. Never run the verifier on Vercel or Neon.
+
+pull ranks mirrors using a 64 KiB probe and retries in order. Use an isolated output directory with no concurrent writers. Network interruptions retain partial files. A successful command means all files passed local SHA-256 verification. HTTP sources see the requesting IP. No peers are contacted automatically. Registration and challenges still require a registry connection.
 
 ### GET /api/manifest
 
@@ -358,6 +376,8 @@ The live projection requires complete current coverage under the same 30-day rul
 
 The static page contains no catalog data. It reads current stats and ten models per page from the same-origin APIs without cookies, redirects or caching. Refresh updates both reads. Opening a model pins file pages to its repository, snapshot and commit. Counts and seeder reports reflect the last read. Active reports do not confirm reachability. Storage uses decimal units.
 
+The model panel shows verification coverage before the file list. Each file expands to show its trusted SHA-256 or a pending state. Revision details expose the repository, commit and snapshot ID. The verification guide is available only when the catalog reports no missing checksums and the registry origin is suitable for CLI commands. The setup guide converts a whole number of decimal GB to bytes and suggests enough space for the selected revision. Copying instructions never registers a key or verifies a copy. The CLI rechecks the current revision and the complete manifest.
+
 The client discards magnet strings and infohashes after checking eligibility. Only an explicit copy action requests fresh permission for that pin. The action requires a single current match, an allowed license, the redistribution flag and an exact tracker-free BitTorrent v2 magnet matching the API hash. Failed reads never copy old data. Changes after a successful read cannot recall previously disclosed links. The browser never starts a client, connects to peers or fetches model bytes.
 
 ## CLI verification
@@ -368,9 +388,29 @@ Verify each full file before spending a reference. Reject traversal, device alia
 
 Check the database deadline against the local clock before reading a sample. Send only the challenge ID and digest. Require a matching, positive server verdict. Pause 61 seconds between batches of 50 files to leave room under the write quota. Run 1 to 12 cycles, scheduling starts 192 to 624 hours apart by wall clock. Check time at least once per minute while awake. Unanswered challenges count as failures on expiry. Each cycle starts from a fresh pin check and full hash pass.
 
-`use` reads the public catalog and the key's own holdings, then picks drops locally. A copy qualifies only if it is complete, current, not planned, not on the local in-use list and at least three other keys hold it. It withdraws each drop before printing download and verify commands. It never deletes, downloads or uploads files.
+`use` reads the public catalog and the key's own holdings, then picks drops locally. A copy qualifies only if it is complete, current, not planned, not on the local in-use list and at least three other keys hold it. It withdraws each drop before printing download and verify commands. If a withdrawal fails it stops, names the copies already dropped and does not plan the model. A failed plan other than `unavailable` or `already_reserved` returns an error. Repository ids match without regard to case, and the registry's spelling is used. It never deletes, downloads or uploads files.
 
 ## Protocol testing
 
 - Both `pnpm test` and `cargo test` consume `fixtures/range-proof.json`. Synthetic file byte i is i modulo 251, starting at zero. The expected digests were computed independently with .NET SHA-256 on the decoded nonce followed by the selected bytes. Invalid tuples are [size, offset, length].
 - Lifecycle checks must also cover unavailable references, expiry, replay, wrong node, sealed snapshots and checksum provenance. See the roadmap for implementation status.
+
+### Catalog sync and distribution
+
+The organization sync targets 345 pinned releases across publishers, GGUF quantizers and community builds. Existing sealed pins stay intact. When metadata lacks a declaration, consult the pinned README frontmatter. A separate DeepSeek model agreement never inherits a code license. Missing private license labels may be supplemented at model level without enabling retrieval.
+
+GET /catalog.jsonl returns one public current revision per line, ordered by repository, with decimal sizes, SHA-256 or null per file, commit, snapshot ID, license and aggregate proof count. CDN lifetime is ten minutes. No node identities or mutable retrieval links are exported. GET /agent-setup.txt provides setup instructions. The v0.2.0 release builds five targets in read-only jobs. Only publishing receives contents write access. Review workflow changes independently and update the release policy digest. Linux uses musl, Windows links the static CRT, and macOS uses system libraries.
+
+Model discovery and downloads
+
+Migration 0026 adds format, variant_type, vram_gb_estimate and downloads to the mutable model projection. GET /api/models, model details and /catalog.jsonl expose these fields. The sync reads pinned metadata, leaves community origin unknown and uses publisher download counts for ranking. Format follows the manifest and variant labels follow repository names. VRAM is a rough estimate of 110% of weight size plus 1 GB, using the smallest GGUF group including its shards. Frontier Base filters major publishers with at least 30 GB of base files. Coding uses repository names.
+
+The pull command defaults to the public registry. It checks verified mirrors first. With --magnet it offers a validated external magnet if mirrors fail, leaving retrieval to the user. Otherwise it connects directly to the pinned Hugging Face HTTPS path, following HTTPS redirects with public DNS checks. The optional --file argument selects one exact path. Every completed file must match the trusted manifest. Browser links go straight to Hugging Face and require manual hash checks. Neither path sends bytes through the registry.
+
+## Discovery and public indexing
+
+Migrations 0027 and 0028 add context metadata and an indexing queue. API model records include nullable kv_bytes and max_context. For standard attention the FP16 KV cost per token is four bytes times layers times KV heads times head dimension. Unknown configurations use a labeled approximation where possible. /models/<org>/<repo> groups related names by removing recognized variant suffixes. Family membership is a browsing hint only. Licenses and file hashes remain specific to a single pin.
+
+POST /api/submit accepts a JSON string containing a repository ID signed with a disposable Ed25519 key under the existing v2 envelope. No node registration is required for this path. Two admissions per key per minute and registry-wide budgets protect the queue. No contributor IP is used. Queue leases hold a SHA-256 of the normalized ID for deduplication and expire after ten minutes. The request processes its own job immediately. HTTP 200 returns repo and status (existing or indexed). A duplicate pending request returns 409, a quota failure 429, unsupported or gated repositories 422. Only public unauthenticated metadata from the fixed Hugging Face API can be imported. The restricted procedure cannot overwrite pins or enable redistribution. Operators run bank:remote to supply the remaining trusted checksums and challenges. Review license rights separately before enabling any new retrieval.
+
+The CLI resolves names using paginated catalog reads, then checks the full trusted manifest before matching files. Search filters the same projection. Scan uses the public JSONL export and never posts local data. Update checks the latest stable release of this repository, validates a unique matching SHA256SUMS.txt line and stages the executable beside the current binary before replacement. The checksum trusts the GitHub release publisher.

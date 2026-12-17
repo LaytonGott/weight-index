@@ -173,8 +173,50 @@
     {
       "idx": 24,
       "version": "7",
-      "when": 1797300439239,
-      "tag": "0024_backup_withdrawals",
+      "when": 1797111786628,
+      "tag": "0024_public_bank_readiness",
+      "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1797114342779,
+      "tag": "0025_snapshot_mirrors",
+      "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1797118036728,
+      "tag": "0026_hub",
+      "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1797123689450,
+      "tag": "0027_discovery",
+      "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "7",
+      "when": 1797123728146,
+      "tag": "0028_public_index",
+      "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1797462561483,
+      "tag": "0029_catalog_speed",
+      "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1797464383085,
+      "tag": "0030_backup_withdrawals",
       "breakpoints": true
     }
   ]

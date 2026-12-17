@@ -1,3 +1,4 @@
+import { canonical,labs } from "./discover";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { PGlite } from "@electric-sql/pglite";
@@ -100,7 +101,7 @@ test("swarm metadata and opt-ins are bound to the eligible sealed revision", asy
   assert.equal(live,0);
   assert.equal(publicRetrieval(model,snapshot,live).active_seeders,0);
   assert.deepEqual(publicRetrieval(model, snapshot, 1), {
-    bt_v2_infohash: hash, magnet: "magnet:?xt=urn:btmh:1220" + hash, active_seeders: 1,
+    bt_v2_infohash: hash, magnet_uri:"magnet:?xt=urn:btmh:1220"+hash, magnet: "magnet:?xt=urn:btmh:1220" + hash, active_seeders: 1,
   });
   assert.deepEqual(publicRetrieval({ ...model, redistributionAllowed: false }, snapshot, live), {});
   assert.deepEqual(publicRetrieval(model, { ...snapshot, sealedAt: null }, live), {});
@@ -191,4 +192,21 @@ test("migrations, atomic snapshots, range bounds and challenge lifecycle", async
   await assert.rejects(client.exec("DELETE FROM nodes"), /foreign key/);
   await client.exec(issue.replace("'e'", "'c'"));
   assert.equal(await count(), 0);
+});
+
+test("only official publisher candidates, no adapters or quantized repacks",()=>{
+ assert.equal(Object.keys(labs).length,13);
+ assert.ok(canonical("Qwen/Qwen3-32B-Instruct","Qwen"));
+ for(const name of ["fake/Qwen","Qwen/a/GGUF","Qwen/m-GGUF","Qwen/m-AWQ","Qwen/test","Qwen/a-LoRA","Qwen/adapter","Qwen/../b"])
+   assert.equal(canonical(name,"Qwen"),false);
+});
+
+test("GGUF VRAM groups shards, excludes importance matrices and keeps gated builds private",()=>{
+ const repo="lab/model-abliterated-GGUF";
+ const siblings=["q4-00001-of-00002.gguf","q4-00002-of-00002.gguf","imatrix.gguf","MTP/dflash-model.gguf","mtp-model.gguf"].map(rfilename=>({...weights,rfilename}));
+ const {model}=parseRevision({...entry,repo},{...payload,id:repo,siblings,gated:"manual"});
+ assert.equal(model.format,"gguf");
+ assert.equal(model.variantType,"uncensored");
+ assert.equal(model.vramGbEstimate,12);
+ assert.equal(model.redistributionAllowed,false);
 });

@@ -1,5 +1,5 @@
 {
-  "id": "5aaf97af-a7fb-433e-9c67-7d2dd9639584",
+  "id": "cb269d9f-c79b-4be1-9b6d-df127826bf75",
   "prevId": "1063c6ce-6b37-4daa-86bd-4282de9748a1",
   "version": "7",
   "dialect": "postgresql",
@@ -33,15 +33,15 @@
         "file_checksums_file_id_model_files_id_fk": {
           "name": "file_checksums_file_id_model_files_id_fk",
           "tableFrom": "file_checksums",
-          "tableTo": "model_files",
           "columnsFrom": [
             "file_id"
           ],
+          "tableTo": "model_files",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         }
       },
       "compositePrimaryKeys": {},
@@ -135,9 +135,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "model_files_snapshot_path_uq": {
           "name": "model_files_snapshot_path_uq",
@@ -156,9 +156,9 @@
             }
           ],
           "isUnique": true,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "model_files_sha256_idx": {
           "name": "model_files_sha256_idx",
@@ -171,24 +171,24 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "model_files_snapshot_id_model_snapshots_id_fk": {
           "name": "model_files_snapshot_id_model_snapshots_id_fk",
           "tableFrom": "model_files",
-          "tableTo": "model_snapshots",
           "columnsFrom": [
             "snapshot_id"
           ],
+          "tableTo": "model_snapshots",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         }
       },
       "compositePrimaryKeys": {},
@@ -301,24 +301,24 @@
             }
           ],
           "isUnique": true,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "model_snapshots_model_id_models_id_fk": {
           "name": "model_snapshots_model_id_models_id_fk",
           "tableFrom": "model_snapshots",
-          "tableTo": "models",
           "columnsFrom": [
             "model_id"
           ],
+          "tableTo": "models",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         }
       },
       "compositePrimaryKeys": {},
@@ -437,9 +437,9 @@
             }
           ],
           "isUnique": true,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "models_license_type_idx": {
           "name": "models_license_type_idx",
@@ -452,9 +452,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "models_origin_country_idx": {
           "name": "models_origin_country_idx",
@@ -467,9 +467,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {},
@@ -565,12 +565,6 @@
           "notNull": true,
           "default": 0
         },
-        "withdrawn_at": {
-          "name": "withdrawn_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -597,9 +591,9 @@
             }
           ],
           "isUnique": true,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "node_backups_file_status_idx": {
           "name": "node_backups_file_status_idx",
@@ -618,37 +612,37 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "node_backups_node_id_nodes_id_fk": {
           "name": "node_backups_node_id_nodes_id_fk",
           "tableFrom": "node_backups",
-          "tableTo": "nodes",
           "columnsFrom": [
             "node_id"
           ],
+          "tableTo": "nodes",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         },
         "node_backups_file_id_model_files_id_fk": {
           "name": "node_backups_file_id_model_files_id_fk",
           "tableFrom": "node_backups",
-          "tableTo": "model_files",
           "columnsFrom": [
             "file_id"
           ],
+          "tableTo": "model_files",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         }
       },
       "compositePrimaryKeys": {},
@@ -725,15 +719,15 @@
           "columns": [
             {
               "expression": "lower(\"github_handle\")",
-              "asc": true,
               "isExpression": true,
+              "asc": true,
               "nulls": "last"
             }
           ],
           "isUnique": true,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "nodes_ed25519_public_key_uq": {
           "name": "nodes_ed25519_public_key_uq",
@@ -746,9 +740,9 @@
             }
           ],
           "isUnique": true,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {},
@@ -810,25 +804,25 @@
         "profile_settings_node_id_nodes_id_fk": {
           "name": "profile_settings_node_id_nodes_id_fk",
           "tableFrom": "profile_settings",
-          "tableTo": "nodes",
           "columnsFrom": [
             "node_id"
           ],
+          "tableTo": "nodes",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "profile_settings_profile_id_unique": {
           "name": "profile_settings_profile_id_unique",
-          "nullsNotDistinct": false,
           "columns": [
             "profile_id"
-          ]
+          ],
+          "nullsNotDistinct": false
         }
       },
       "policies": {},
@@ -895,9 +889,9 @@
             }
           ],
           "isUnique": true,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "reservations_live": {
           "name": "reservations_live",
@@ -916,37 +910,37 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "reservations_node_id_nodes_id_fk": {
           "name": "reservations_node_id_nodes_id_fk",
           "tableFrom": "reservations",
-          "tableTo": "nodes",
           "columnsFrom": [
             "node_id"
           ],
+          "tableTo": "nodes",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         },
         "reservations_snapshot_id_model_snapshots_id_fk": {
           "name": "reservations_snapshot_id_model_snapshots_id_fk",
           "tableFrom": "reservations",
-          "tableTo": "model_snapshots",
           "columnsFrom": [
             "snapshot_id"
           ],
+          "tableTo": "model_snapshots",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         }
       },
       "compositePrimaryKeys": {},
@@ -1013,9 +1007,9 @@
             }
           ],
           "isUnique": true,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "seeding_lease_current": {
           "name": "seeding_lease_current",
@@ -1034,37 +1028,37 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "seeding_leases_node_id_nodes_id_fk": {
           "name": "seeding_leases_node_id_nodes_id_fk",
           "tableFrom": "seeding_leases",
-          "tableTo": "nodes",
           "columnsFrom": [
             "node_id"
           ],
+          "tableTo": "nodes",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         },
         "seeding_leases_snapshot_id_model_snapshots_id_fk": {
           "name": "seeding_leases_snapshot_id_model_snapshots_id_fk",
           "tableFrom": "seeding_leases",
-          "tableTo": "model_snapshots",
           "columnsFrom": [
             "snapshot_id"
           ],
+          "tableTo": "model_snapshots",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         }
       },
       "compositePrimaryKeys": {},
@@ -1187,9 +1181,9 @@
             }
           ],
           "isUnique": true,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "verification_challenges_bank_idx": {
           "name": "verification_challenges_bank_idx",
@@ -1202,10 +1196,10 @@
             }
           ],
           "isUnique": false,
-          "where": "\"verification_challenges\".\"status\" = 'banked'",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "\"verification_challenges\".\"status\" = 'banked'",
+          "concurrently": false
         },
         "verification_challenges_activity_idx": {
           "name": "verification_challenges_activity_idx",
@@ -1224,10 +1218,10 @@
             }
           ],
           "isUnique": false,
-          "where": "\"verification_challenges\".\"issued_at\" IS NOT NULL",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "\"verification_challenges\".\"issued_at\" IS NOT NULL",
+          "concurrently": false
         },
         "verification_challenges_recent_idx": {
           "name": "verification_challenges_recent_idx",
@@ -1240,10 +1234,10 @@
             }
           ],
           "isUnique": false,
-          "where": "\"verification_challenges\".\"issued_at\" IS NOT NULL",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "\"verification_challenges\".\"issued_at\" IS NOT NULL",
+          "concurrently": false
         },
         "verification_challenges_latest_idx": {
           "name": "verification_challenges_latest_idx",
@@ -1268,10 +1262,10 @@
             }
           ],
           "isUnique": false,
-          "where": "\"verification_challenges\".\"issued_at\" IS NOT NULL",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "\"verification_challenges\".\"issued_at\" IS NOT NULL",
+          "concurrently": false
         },
         "verification_challenges_node_file_idx": {
           "name": "verification_challenges_node_file_idx",
@@ -1290,9 +1284,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "verification_challenges_one_open_uq": {
           "name": "verification_challenges_one_open_uq",
@@ -1311,38 +1305,38 @@
             }
           ],
           "isUnique": true,
-          "where": "\"verification_challenges\".\"status\" = 'issued'",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "\"verification_challenges\".\"status\" = 'issued'",
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "verification_challenges_file_id_model_files_id_fk": {
           "name": "verification_challenges_file_id_model_files_id_fk",
           "tableFrom": "verification_challenges",
-          "tableTo": "model_files",
           "columnsFrom": [
             "file_id"
           ],
+          "tableTo": "model_files",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         },
         "verification_challenges_node_id_nodes_id_fk": {
           "name": "verification_challenges_node_id_nodes_id_fk",
           "tableFrom": "verification_challenges",
-          "tableTo": "nodes",
           "columnsFrom": [
             "node_id"
           ],
+          "tableTo": "nodes",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "restrict"
         }
       },
       "compositePrimaryKeys": {},
@@ -1463,9 +1457,9 @@
             }
           ],
           "isUnique": true,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "write_receipts_recent": {
           "name": "write_receipts_recent",
@@ -1484,9 +1478,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "write_receipts_cleanup": {
           "name": "write_receipts_cleanup",
@@ -1499,9 +1493,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "write_receipts_registration": {
           "name": "write_receipts_registration",
@@ -1514,10 +1508,10 @@
             }
           ],
           "isUnique": false,
-          "where": "\"write_receipts\".\"registration\"",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "\"write_receipts\".\"registration\"",
+          "concurrently": false
         }
       },
       "foreignKeys": {},
@@ -1617,10 +1611,10 @@
     }
   },
   "schemas": {},
+  "views": {},
   "sequences": {},
   "roles": {},
   "policies": {},
-  "views": {},
   "_meta": {
     "columns": {},
     "schemas": {},

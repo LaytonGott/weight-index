@@ -9,7 +9,7 @@ const NETWORK: &str = "Registry connection failed. Check the origin and network.
 pub struct Registry<'a> {
     agent: ureq::Agent,
     origin: &'a str,
-    key: &'a SigningKey,
+    key: Option<&'a SigningKey>,
 }
 
 pub fn decode<T: DeserializeOwned>(
@@ -39,6 +39,9 @@ pub fn decode<T: DeserializeOwned>(
 
 impl<'a> Registry<'a> {
     pub fn new(origin: &'a str, key: &'a SigningKey) -> Result<Self> {
+        Self::connect(origin, Some(key))
+    }
+    pub fn connect(origin: &'a str, key: Option<&'a SigningKey>) -> Result<Self> {
         if !valid_origin(origin) {
             return Err("Check the registry origin.");
         }
@@ -67,7 +70,7 @@ impl<'a> Registry<'a> {
         data: &impl Serialize,
     ) -> Result<ureq::http::Response<ureq::Body>> {
         let body = serde_json::to_vec(data).map_err(|_| INVALID)?;
-        let header = authorization(self.key, self.origin, path, &body)
+        let header = authorization(self.key.ok_or(INVALID)?, self.origin, path, &body)
             .map_err(|_| "Cannot sign request.")?;
         let res = self
             .agent

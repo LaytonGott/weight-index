@@ -2,7 +2,7 @@
  * weight-index database schema (Drizzle ORM, Postgres).
  *
  * Hard rules this schema enforces (see AGENTS.md and docs/ARCHITECTURE.md):
- * - Metadata only. No column may hold weight bytes, download URLs or peer addresses.
+ * - Metadata only. No column may hold weight bytes, signed URLs or peer addresses.
  * - No PII. Nodes are a GitHub handle or an Ed25519 public key, nothing else.
  * - No invented checksums. sha256 is NULL unless it came from a trusted source.
  * - Fail closed. A challenge cannot be issued, passed or failed without a trusted
@@ -118,6 +118,12 @@ export const models = pgTable(
   {
     id: uuid("id").primaryKey().defaultRandom(),
     /** Hugging Face repo id, e.g. "org/name". */
+    format: text("format",{enum:["safetensors","gguf","exl2","fp8"]}).notNull().default("safetensors"),
+    variantType: text("variant_type",{enum:["base","instruct","quant","uncensored"]}).notNull().default("base"),
+    kvBytes: integer("kv_bytes"),
+    maxContext: integer("max_context"),
+    vramGbEstimate: integer("vram_gb_estimate"),
+    downloads: bigint("downloads",{mode:"number"}).notNull().default(0),
     hfRepoId: text("hf_repo_id").notNull(),
     displayName: text("display_name").notNull(),
     /** Publishing organization (not a person's PII). */
@@ -430,6 +436,9 @@ export const verificationChallenges = pgTable(
     index("verification_challenges_recent_idx").on(t.issuedAt.desc()).where(sql`${t.issuedAt} IS NOT NULL`),
     index("verification_challenges_latest_idx").on(t.nodeId, t.fileId, t.issuedAt.desc()).where(sql`${t.issuedAt} IS NOT NULL`),
     index("verification_challenges_node_file_idx").on(t.nodeId, t.fileId),
+    // Bank readiness asks per file whether a pass landed in the last 30 days.
+    // Without this the catalog scans every challenge once per file.
+    index("verification_challenges_passed_idx").on(t.fileId, t.respondedAt).where(sql`${t.status} = 'passed'`),
     // At most one open challenge per node and file.
     uniqueIndex("verification_challenges_one_open_uq")
       .on(t.nodeId, t.fileId)
@@ -519,3 +528,24 @@ export type NodeBackup = typeof nodeBackups.$inferSelect;
 export type NewNodeBackup = typeof nodeBackups.$inferInsert;
 export type VerificationChallenge = typeof verificationChallenges.$inferSelect;
 export type NewVerificationChallenge = typeof verificationChallenges.$inferInsert;
+
+export const snapshotMirrors = pgTable("snapshot_mirrors", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  snapshotId: uuid("snapshot_id").notNull().references(()=>modelSnapshots.id),
+  nodeId: uuid("node_id").notNull().references(()=>nodes.id),
+  mirrorUrl: text("mirror_url").notNull(),
+  providerLabel: text("provider_label"),
+  verifiedAt: timestamp("verified_at",{withTimezone:true}),
+  status: text("status").notNull().default("pending"),
+},t=>[
+  uniqueIndex("mirror_owner_pin").on(t.snapshotId,t.nodeId),
+  check("mirror_state",sql`(${t.status}='active' AND ${t.verifiedAt} IS NOT NULL) OR (${t.status}='pending' AND ${t.verifiedAt} IS NULL)`),
+  check("mirror_public",sql`length(${t.mirrorUrl})<=512 AND ${t.mirrorUrl} ~ '^https:[/]{2}([a-z0-9-]+[.])+[a-z]{2,63}(/[A-Za-z0-9_-][A-Za-z0-9._~-]*)*/$' AND (${t.providerLabel} IS NULL OR ${t.providerLabel} ~ '^[A-Za-z0-9 _.-]{1,48}$')`),
+]);
+
+export const submissions=pgTable("submissions",{
+  repo:text("repo").primaryKey(),
+  state:text("state").notNull().default("pending"),
+  token:uuid("token").notNull().defaultRandom(),
+  requestedAt:timestamp("requested_at",{withTimezone:true}).notNull().defaultNow(),
+},t=>[check("submission_state",sql`${t.state} IN ('pending','indexed','failed')`)]);

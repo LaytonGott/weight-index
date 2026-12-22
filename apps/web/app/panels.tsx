@@ -115,9 +115,9 @@ export function Guide() {
   return <>
     <h2 id="panel-title" tabIndex={-1}>How it works</h2>
     <ol className="steps">
-      <li><strong>Pick a model</strong><span>Any with fewer than three copies.</span></li>
+      <li><strong>Pick a model</strong><span>Each one needs three copies.</span></li>
       <li><strong>Keep it on your drive</strong><span>We never upload your files.</span></li>
-      <li><strong>We check your copy</strong><span>Renew it every 30 days so it keeps counting.</span></li>
+      <li><strong>We check your copy</strong><span>Renew it every 30 days.</span></li>
     </ol>
     <a className="action" href="/contribute">Find a model that fits</a>
     <details className="more">
@@ -125,8 +125,8 @@ export function Guide() {
       <div className="guide-links">
         <a href="/submit">Add a model</a>
         <button onClick={() => setActivity(true)}>Recent activity</button>
-        <a href="/catalog.jsonl" download>Download catalog (JSONL)</a>
-        <a href="/agent-setup.txt">Agent setup guide</a>
+        <a href="/catalog.jsonl" download>Download catalog</a>
+        <a href="/agent-setup.txt">Agent guide</a>
       </div>
     </details>
   </>;

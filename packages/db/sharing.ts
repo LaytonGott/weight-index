@@ -5,6 +5,15 @@ import { database, failure } from "./api";
 
 const row = z.object({ hash:z.string().regex(/^[0-9a-f]{40}$/), trackers:z.array(z.string()) });
 
+// The only hosts this server may contact for a count. A public-looking name can
+// point at a private address, so a published tracker is not enough on its own.
+const COUNTED = new Set(["tracker.pirateface.co:6969"]);
+export function canCount(tracker: string) {
+  const url = URL.parse(tracker);
+  return !!url && /^https?:$/.test(url.protocol) && url.pathname === "/announce" && !url.username && !url.password &&
+    !url.search && !url.hash && COUNTED.has(url.host);
+}
+
 /** The tracker's own totals page. Asking for it does not join the swarm. */
 export function countUrl(tracker: string, hash: string) {
   return tracker.replace(/announce$/,"scrape") + "?info_hash=" + hash.replace(/../g,"%$&");
@@ -18,7 +27,8 @@ export function readCount(reply: Uint8Array, hash: string) {
   return match ? Number(match[1]) : null;
 }
 
-async function count(tracker: string, hash: string) {
+export async function count(tracker: string, hash: string) {
+  if (!canCount(tracker)) return null;
   try {
     const reply = await fetch(countUrl(tracker,hash), { redirect:"error", cache:"no-store", signal:AbortSignal.timeout(4000) });
     if (!reply.ok || !reply.body) return null;

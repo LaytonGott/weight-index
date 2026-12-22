@@ -8,7 +8,7 @@ import {drizzle} from "drizzle-orm/node-postgres";
 import vector from "../../../fixtures/hybrid.json";
 import {catalogRead} from "../catalog";
 import {modelSnapshots} from "../schema";
-import {countUrl,readCount,sharingRead} from "../sharing";
+import {canCount,count,countUrl,readCount,sharingRead} from "../sharing";
 import {parseRevision,saveRevision} from "./huggingface";
 import {publishShared,revokeSwarm} from "./swarm";
 import {testPostgres} from "./test-postgres";
@@ -120,6 +120,20 @@ test("a torrent made by others is listed only when local originals rebuild it ex
     assert.equal((await ask()).status,404);
     await assert.rejects(publish(),/Ineligible snapshot/);
   } finally { client.release(true); }
+});
+
+test("the server contacts only reviewed trackers",async t=>{
+  assert.equal(canCount("http://tracker.pirateface.co:6969/announce"),true);
+  const refused=["udp://tracker.pirateface.co:6969/announce","http://tracker.pirateface.co/announce",
+    "http://tracker.pirateface.co:80/announce","http://a.tracker.pirateface.co:6969/announce",
+    "http://tracker.pirateface.co:6969@10.0.0.1/announce","http://x@tracker.pirateface.co:6969/announce",
+    "http://tracker.pirateface.co:6969/other/announce","http://tracker.pirateface.co:6969/announce?x=1",
+    "http://tracker.example.org:6969/announce","http://169.254.169.254/announce","http://localhost/announce","announce"];
+  for (const url of refused) assert.equal(canCount(url),false,url);
+  // The default reader must stop before any request leaves the server.
+  const network=t.mock.method(globalThis,"fetch",async()=>{ throw new Error("Unexpected request"); });
+  for (const url of refused) assert.equal(await count(url,vector.bt_v1_infohash),null);
+  assert.equal(network.mock.callCount(),0);
 });
 
 test("the count reads totals for one torrent and nothing else",()=>{

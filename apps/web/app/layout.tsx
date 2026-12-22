@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 
 export const metadata = {
   title: "Modelkeep",
-  description: "Open models can be taken offline at any time. Pick one and keep a copy.",
+  description: "Keep open models from disappearing. Keep a copy on your computer, so there is a backup.",
 };
 
 // Next fetches Google Fonts at build time. The browser only contacts the registry.

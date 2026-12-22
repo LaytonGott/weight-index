@@ -191,6 +191,9 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
         } finally { await lock.query("ROLLBACK"); lock.release(); }
         await page.getByText("No models yet").waitFor();
         assert.equal(await page.title(),"Modelkeep");
+        // The home page has one main button, and it starts the path to keeping a model.
+        assert.equal(await page.locator("main .action").count(),1);
+        assert.equal(await model("Find a model to keep").getAttribute("href"),"/contribute");
         assert.equal(await page.locator(".brand").innerText(),"Modelkeep");
         assert.equal(await page.getByLabel("Sort models").inputValue(),"copies");
         t.diagnostic("Loaded empty registry");
@@ -203,7 +206,7 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
         await model("Shared, Example/Shared").waitFor();
         assert.equal(await page.locator("main footer, main .network, main .registry-links").count(),0);
         assert.deepEqual((await page.locator("tbody .actions").allTextContents()).sort(),
-          ["1 of 3","3 of 3","None","None"]);
+          ["Has 3 copies","Needs 2 copies","Needs 3 copies","Needs 3 copies"]);
         await text("4 models \u00b7 2 backed up");
         assert.deepEqual(await page.locator("thead th").allTextContents(),["Model","Size","Copies"]);
         assert.equal(await page.getByRole("columnheader",{name:"Copies"}).isVisible(),true);
@@ -256,7 +259,7 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
         await button("Close").click();
         const contribute = async () => {
           await button("How it works").click();
-          await model("Find a model that fits").click();
+          await dialog.getByRole("link",{name:"Find a model to keep",exact:true}).click();
         };
         await contribute();
         await page.waitForURL(origin+"/contribute");
@@ -302,7 +305,8 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
         await page.waitForURL(/\/models\/Example\/Shared$/);
         await button("Keep a copy").waitFor();
         assert.equal(await page.locator(".line").innerText(),"Example \u00b7 4.1 KB \u00b7 Apache 2.0");
-        assert.equal(await page.locator(".need").innerText(),"1 verified copy. Two more are needed.");
+        assert.equal(await page.locator(".why").innerText(),"Only 1 copy is kept here. It needs 2 more to be safer.");
+        assert.equal(await page.locator(".need").innerText(),"Free. Uses 4.1 KB on your drive.");
         await button("View file details").click();
         await dialog.getByRole("link",{name:"Download fixture.bin"}).waitFor();
         await button("Close").click();
@@ -645,8 +649,8 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
         assert.equal(await page.locator(".variants a").getAttribute("href"),"/models/"+variant);
         assert.equal(await page.locator("h1").textContent(),"Qwen2.5-72B");
         assert.match(await page.locator(".line").innerText(),/^Qwen \u00b7 144 GB \u00b7 Qwen license$/);
-        assert.equal(await page.locator(".need").innerText(),"No verified copies yet. Three are needed.");
-        await text("Verification paused");
+        assert.equal(await page.locator(".why").innerText(),"No one has kept a copy here yet. If the original goes offline, it could be lost.");
+        await text("New copies cannot be checked right now.");
         assert.equal(await button("Keep a copy").count(),0);
         assert.deepEqual(await page.locator(".facts dt").allTextContents(),["Version","Added","Checksums"]);
         assert.ok((await page.locator(".files li").count())<=3);

@@ -66,8 +66,10 @@ export default function Home() {
   return <>
     <TopBar/>
     <main className="wrap">
-      <h1>Model backups</h1>
-      <p className="intro">Open models can be taken offline at any time. Pick one and keep a copy.</p>
+      <h1>Keep open models from disappearing</h1>
+      <p className="intro">Companies can take a model down at any time. Keep a copy on your computer, so there is a backup if they do.</p>
+      <a className="action start" href="/contribute">Find a model to keep</a>
+      <h2>Or pick one yourself</h2>
       <div className="find">
         <div className="search">
           <Search size={18} aria-hidden="true"/>

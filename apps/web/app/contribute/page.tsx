@@ -37,8 +37,8 @@ export default function ContributePage() {
     <TopBar/>
     <main className="wrap">
       <a className="back" href="/"><ArrowLeft size={15} aria-hidden="true"/>All models</a>
-      <h1>Contribute storage</h1>
-      <p className="intro">Choose how much space you can spare and see which models fit.</p>
+      <h1>Find a model to keep</h1>
+      <p className="intro">Set how much space you can spare, then pick a model.</p>
       <section className="storage" aria-label="Storage budget">
         <div className="heading">
           <label htmlFor="space">Available space</label>
@@ -64,14 +64,14 @@ export default function ContributePage() {
         {!gb && <p role="alert" id="space-error">Enter a whole number from 1 to 9,007,199 GB.</p>}
       </section>
       <section className="registry matches" id="registry" tabIndex={-1} aria-label="Matching models">
-        <div className="heading"><h2>Models that fit</h2><span>Fewest copies first</span></div>
+        <div className="heading"><h2>Pick one of these</h2><span>Most in need first</span></div>
         {!gb ? null : !catalog ? <p role="status" className="empty">Loading models...</p> :
           !catalog.data ? <div className="empty" role="alert">Could not load the models.
             <button onClick={() => refresh(v => v + 1)}>Try again</button></div> :
           !models.length ? <p className="empty" role="status">No matches at {gb.toLocaleString("en-US")} GB. Try more space.</p> :
           <ModelList key={gb} models={models} fragment={"#space=" + gb} copySort="ascending"/>}
         <div className="registry-links">
-          {!!models.length && <span>Each model fits on its own and is ready to verify.</span>}
+          {!!models.length && <span>Each model fits on its own.</span>}
           <button onClick={() => setSetup(true)}>Set up the CLI</button>
         </div>
       </section>

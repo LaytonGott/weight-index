@@ -59,7 +59,7 @@ function Install({ origin, title }: { origin: string, title: ReactNode }) {
         <button aria-pressed={!windows} onClick={() => setWindows(false)}>Mac or Linux</button>
       </div>
     </div>
-    <span>{windows ? "Paste this into PowerShell." : "Paste this into a terminal, then open a new one."}</span>
+    <span>{windows ? "Open the Start menu, type PowerShell, and paste this in." : "Open Terminal and paste this in. Then open a new window."}</span>
     {windows ? <CopyValue key="windows" text={"irm " + origin + "/install.ps1 | iex"} label="PowerShell installer"/>
       : <CopyValue key="shell" text={"curl -fsSL " + origin + "/install.sh | sh"} label="shell installer"/>}
   </>;
@@ -130,7 +130,7 @@ export function Guide() {
       <li><strong>Keep it on your drive</strong><span>We never upload your files.</span></li>
       <li><strong>We check your copy</strong><span>Renew it every 30 days.</span></li>
     </ol>
-    <a className="action" href="/contribute">Find a model that fits</a>
+    <a className="action" href="/contribute">Find a model to keep</a>
     <details className="more">
       <summary>More<ChevronRight size={16}/></summary>
       <div className="guide-links">
@@ -326,13 +326,13 @@ export function KeepCopy({ pin, more, spaceGB }: { pin: Model, more: () => void,
   const { space, setSpace, minimum, budget, valid } = useBudget(pin, spaceGB);
   return <>
     <h2 tabIndex={-1} id="panel-title">Keep a copy</h2>
-    <p className="about"><bdi>{pin.title}</bdi> &middot; {bytes(pin.total_bytes)}</p>
+    <p className="about">Follow these steps to put <bdi>{pin.title}</bdi> on your drive.</p>
     {!origin ? <p>Open this page over HTTPS to get the commands.</p> : <>
       <ol className="steps commands">
         <li><Install origin={origin} title={<strong>Install the tool</strong>}/></li>
         <li>
           <strong>Set up once</strong>
-          <span>Skip this if you already have a key.</span>
+          <span>Creates your private key. Skip this if you have one.</span>
           <label className="budget">Space to offer <input inputMode="numeric" value={space} maxLength={7}
             aria-invalid={!valid} onChange={e => setSpace(e.target.value)}/> GB</label>
           {valid ? <CopyValue label="setup commands"
@@ -340,8 +340,8 @@ export function KeepCopy({ pin, more, spaceGB }: { pin: Model, more: () => void,
             <p role="alert">{minimum > 9007199n ? "This model is larger than one node can offer." : "Enter a whole number from " + minimum + " to 9,007,199 GB."}</p>}
         </li>
         {pin.bank_ready && !pin.files_missing_sha256 && <li>
-          <strong>Get this model</strong>
-          <span>Shows the download and check commands.</span>
+          <strong>Get the model</strong>
+          <span>Gives you two last commands: download it, then check it.</span>
           <CopyValue label="keep command" text={"weight-index use " + pin.repo + " --registry " + origin}/>
         </li>}
       </ol>

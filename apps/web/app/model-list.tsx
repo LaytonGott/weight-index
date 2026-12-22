@@ -17,7 +17,10 @@ function Row({ model: m, fragment }: { model: Model, fragment: string }) {
       </div>
     </div></td>
     <td className="size-cell" title={m.total_bytes + " bytes"}>{bytes(m.total_bytes)}</td>
-    <td className="actions">{!copies ? "None" : copies > 3 ? format(copies) : copies + " of 3"}</td>
+    <td className="actions"><div>
+      <span>{copies < 3 ? "Needs " + (3 - copies) : "Has " + format(copies)}<span className="unit"> {copies === 2 ? "copy" : "copies"}</span></span>
+      <ChevronRight size={16} aria-hidden="true"/>
+    </div></td>
   </tr>;
 }
 

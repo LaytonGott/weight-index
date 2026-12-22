@@ -13,10 +13,10 @@ import {TopBar} from "../../../top-bar";
 const day=new Intl.DateTimeFormat("en-US",{month:"short",day:"numeric",year:"numeric",timeZone:"UTC"});
 
 function coverage(copies:number){
-  if(!copies)return "No verified copies yet. Three are needed.";
-  if(copies===1)return "1 verified copy. Two more are needed.";
-  if(copies===2)return "2 verified copies. One more is needed.";
-  return copies.toLocaleString("en-US")+" verified copies. The goal of three is met.";
+  if(!copies)return "No one has kept a copy here yet. If the original goes offline, it could be lost.";
+  if(copies===1)return "Only 1 copy is kept here. It needs 2 more to be safer.";
+  if(copies===2)return "2 copies are kept here. It needs 1 more to be safer.";
+  return copies.toLocaleString("en-US")+" copies are kept here. That meets the goal of 3, and more always help.";
 }
 
 // The first files of the pinned revision.
@@ -58,13 +58,14 @@ export default function ModelPage(){
           <div className="orb"><Publisher repo={pin.repo}/></div>
           <h1>{pin.title}</h1>
           <p className="line">{pin.publisher} &middot; {bytes(pin.total_bytes)} &middot; {licenseName(pin)}</p>
+          <p className="why">{coverage(copies)}</p>
           <div className="keep">
             <button className="action" onClick={()=>show(pin.eligible||paused?"copy":"details")}>
               {paused?"Setup details":pin.eligible?"Keep a copy":"Verify my copy"}
             </button>
           </div>
-          <p className="need">{coverage(copies)}</p>
-          {paused&&<p className="paused">Verification paused</p>}
+          <p className="need">{paused?"New copies cannot be checked right now.":pin.eligible?
+            "Free. Uses "+bytes(pin.total_bytes)+" on your drive.":"For people who already have this model."}</p>
         </header>
         <div className="facts">
           <section>

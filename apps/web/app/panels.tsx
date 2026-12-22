@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { ArrowLeft, ArrowRight, Check, ChevronRight, Copy, Download, File, Magnet, X } from "lucide-react";
+import { ArrowLeft, Check, ChevronRight, Copy, Download, File, Magnet, X } from "lucide-react";
 import { Activity } from "./activity";
 import { CoverageRing, licenseName, risks } from "./model-ui";
 import { Publisher } from "./marks";
@@ -89,44 +89,46 @@ function Setup({ space = 50 }: { space?: number }) {
   </>;
 }
 
-export function Guide({ join = false, space }: { join?: boolean, space?: number }) {
-  const start = join ? "setup" : "guide";
-  const [view, setView] = useState<"guide" | "setup" | "activity">(start);
-  const shown = useRef(view);
+// Command line setup, opened from the storage page.
+export function SetupGuide({ space }: { space?: number }) {
+  return <>
+    <h2 id="panel-title" tabIndex={-1}>Set up the CLI</h2>
+    <Setup space={space}/>
+  </>;
+}
+
+export function Guide() {
+  const [activity, setActivity] = useState(false);
+  const shown = useRef(activity);
   useEffect(() => {
     // Switching views removes the focused button, so move focus to the new title.
-    if (shown.current === view) return;
-    shown.current = view;
+    if (shown.current === activity) return;
+    shown.current = activity;
     const title = document.getElementById("panel-title");
     title?.focus({ preventScroll: true });
     title?.closest(".panel-body")?.scrollTo(0, 0);
-  }, [view]);
+  }, [activity]);
+  if (activity) return <>
+    <button className="help" onClick={() => setActivity(false)}><ArrowLeft size={15}/>How it works</button>
+    <Activity/>
+  </>;
   return <>
-    {view !== start && <button className="help" onClick={() => setView(start)}><ArrowLeft size={15}/>How it works</button>}
-    {view === "activity" ? <Activity/> : <h2 id="panel-title" tabIndex={-1}>{view === "setup" ? "Contribute storage" : "How it works"}</h2>}
-    {view === "setup" ? <Setup space={space}/> : view === "guide" && <>
-      <p>Volunteers keep model files on their own disks. The registry tracks each revision and checks who still has a copy.</p>
-      <h3>Which models need help?</h3>
-      <dl className="legend">
-        <dt className="critical">Critical</dt><dd>No verified backups</dd>
-        <dt className="at_risk">At risk</dt><dd>One or two verified backups</dd>
-        <dt className="healthy">Healthy</dt><dd>Three or more verified backups</dd>
-      </dl>
-      <h3>What counts as a backup?</h3>
-      <p>The command line tool checks every file against its SHA-256. A key counts once it passes a random spot check on every nonempty file within 30 days.</p>
-      <p>Backed up means at least one verified copy. Verified storage counts the revision size once per verified key. Keys may share a disk, and samples cannot prove every byte is intact.</p>
-      <h3>How recovery works</h3>
-      <p>The registry hosts no files. If the original disappears, recovery needs a reachable mirror or seeder. Eligible revisions can list checked mirrors and hourly seeding reports.</p>
-      <p>Verification keeps your files private. Profiles are off by default. Optional BitTorrent seeding can expose your IP to peers.</p>
+    <h2 id="panel-title" tabIndex={-1}>How it works</h2>
+    <ol className="steps">
+      <li><strong>Pick a model</strong><span>Any with fewer than three copies.</span></li>
+      <li><strong>Keep it on your drive</strong><span>We never upload your files.</span></li>
+      <li><strong>We check your copy</strong><span>Renew it every 30 days so it keeps counting.</span></li>
+    </ol>
+    <a className="action" href="/contribute">Find a model that fits</a>
+    <details className="more">
+      <summary>More<ChevronRight size={16}/></summary>
       <div className="guide-links">
         <a href="/submit">Add a model</a>
-        <a href="/contribute">Find models that fit your drive</a>
-        <button onClick={() => setView("activity")}>Recent activity</button>
+        <button onClick={() => setActivity(true)}>Recent activity</button>
         <a href="/catalog.jsonl" download>Download catalog (JSONL)</a>
         <a href="/agent-setup.txt">Agent setup guide</a>
       </div>
-      <button className="action" onClick={() => setView("setup")}>Contribute storage<ArrowRight size={16}/></button>
-    </>}
+    </details>
   </>;
 }
 

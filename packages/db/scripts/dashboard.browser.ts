@@ -168,7 +168,7 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
         }
         const text = (value:string) => page.getByText(value,{exact:true}).waitFor();
         // Activity lives behind How it works.
-        const activity = async () => { await button("How it works").click(); await button("Recent activity").click(); };
+        const activity = async () => { await button("How it works").click(); await dialog.locator(".more summary").click(); await button("Recent activity").click(); };
         const list = async () => { await page.goto(origin); await model("Shared, Example/Shared").waitFor(); };
         // Verification-only models go straight to the local verification steps.
         async function details(repo:string) {
@@ -256,7 +256,7 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
         await button("Close").click();
         const contribute = async () => {
           await button("How it works").click();
-          await model("Find models that fit your drive").click();
+          await model("Find a model that fits").click();
         };
         await contribute();
         await page.waitForURL(origin+"/contribute");
@@ -434,13 +434,14 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
           assert.ok(bounds.every(Boolean));
           if (process.env.UI_CAPTURE === "1") await page.screenshot({path:join(web,`.next/mobile-${width}.png`),fullPage:true});
           await button("How it works").click();
-          await dialog.getByText("Which models need help?").waitFor();
-          await dialog.getByText("How recovery works").waitFor();
+          assert.deepEqual(await dialog.locator(".steps strong").allTextContents(),
+            ["Pick a model","Keep it on your drive","We check your copy"]);
+          assert.equal(await dialog.locator(".guide-links").isVisible(),false);
+          await capture("guide-"+width);
+          await dialog.locator(".more summary").click();
           assert.deepEqual(await dialog.locator(".guide-links a").evaluateAll(links => links.map(link => link.getAttribute("href"))),
-            ["/submit","/contribute","/catalog.jsonl","/agent-setup.txt"]);
-          await dialog.getByRole("button",{name:"Contribute storage"}).click();
-          await dialog.getByLabel(/Available space/).waitFor();
-          await capture("setup-"+width);
+            ["/submit","/catalog.jsonl","/agent-setup.txt"]);
+          assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth));
           await button("Close").click();
           await activity();
           await dialog.getByText(/Last sync/).waitFor();
@@ -455,6 +456,7 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
           assert.ok(await fits());
           await button("Set up the CLI").click();
           await dialog.waitFor();
+          await capture("setup-"+width);
           assert.ok((await dialog.innerText()).includes("register --registry "+origin+" --bytes"));
           assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth));
           await button("Close").click();

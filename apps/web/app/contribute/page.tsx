@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { ArrowLeft } from "lucide-react";
 import { ModelList } from "../model-list";
-import { Guide, Modal } from "../panels";
+import { Modal, SetupGuide } from "../panels";
 import { useCatalog } from "../registry";
 import { fittingModels, pickerSpace, storageGB } from "../storage";
 import { TopBar } from "../top-bar";
@@ -76,6 +76,6 @@ export default function ContributePage() {
         </div>
       </section>
     </main>
-    {setup && <Modal close={() => setSetup(false)}><Guide join space={gb || undefined}/></Modal>}
+    {setup && <Modal close={() => setSetup(false)}><SetupGuide space={gb || undefined}/></Modal>}
   </>;
 }

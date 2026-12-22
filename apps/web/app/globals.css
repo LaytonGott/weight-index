@@ -149,7 +149,7 @@ tbody tr:hover td:first-child, tbody tr:focus-within td:first-child {
 .network ul { width:100%; display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; color:var(--ink-2); font-size:13px; }
 .network strong { display:block; color:var(--ink); font-size:18px; }
 .network time { color:var(--ink-3); font-size:12px; }
-.guide-links { display:flex; flex-wrap:wrap; gap:8px 20px; margin-top:20px; color:var(--blue); font-size:14px; font-weight:500; }
+.guide-links { display:flex; flex-wrap:wrap; gap:8px 20px; margin-top:4px; color:var(--blue); font-size:14px; font-weight:500; }
 .copy-value code { white-space:pre-wrap; overflow-wrap:anywhere; }
 dialog:has(.model-title) { width:min(690px,100% - 16px); }
 
@@ -218,9 +218,13 @@ dialog code { font-size:12px; line-height:1.65; white-space:pre-wrap; user-selec
 .copy-value span { grid-column:1 / -1; }
 .budget { margin:12px 0; }
 .budget input { width:9ch; padding:7px 12px; border:0; box-shadow:inset 0 0 0 1px var(--line); font-size:16px; }
-.legend { display:grid; grid-template-columns:auto 1fr; gap:8px 18px; margin-top:12px; }
-.legend dt { font-weight:600; }
-.legend dd { color:var(--ink-2); }
+.steps { counter-reset:step; display:grid; gap:20px; margin:24px 0 28px; }
+.steps li { counter-increment:step; display:grid; grid-template-columns:36px 1fr; column-gap:16px; }
+.steps li::before { content:counter(step); grid-row:span 2; display:grid; place-items:center; width:36px; height:36px; border-radius:50%; background:#eaf0ff; color:var(--blue); font-size:15px; font-weight:600; }
+.steps strong { font-size:16px; line-height:22px; letter-spacing:-.01em; }
+.steps span { font-size:15px; line-height:22px; color:var(--ink-2); }
+dialog a.action { height:52px; margin:0; padding:0 28px; font-size:16px; }
+a.action:hover { background:#1b2550; color:white; }
 .event { padding:14px 0; border-top:1px solid var(--rule); }
 .event strong, .event button { font-family:inherit; }
 .event button { color:var(--blue); }

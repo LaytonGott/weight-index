@@ -66,6 +66,8 @@ export async function publishShared(db:NodePgDatabase,id:string,directory:string
     const {digest}=await scan(root,file,0,PIECE,consume);
     if (!timingSafeEqual(Buffer.from(checksum,"hex"),Buffer.from(digest,"hex"))) throw new Error("Checksum mismatch");
   });
+  // Keep the description a sensible size for every torrent app.
+  if (info.length>4*1024*1024) throw new Error("Metainfo too large");
   if (info.length!==expected.length || !timingSafeEqual(info,expected)) throw new Error("Unexpected metainfo");
   const v1=createHash("sha1").update(info).digest("hex");
   const result=await db.execute(sql`SELECT public.publish_shared_swarm(${id}::uuid,${sha(info).toString("hex")},

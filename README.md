@@ -113,15 +113,9 @@ Publishing links a random ID to the repositories you verify and the UTC dates of
 
 ## Download from people, and share
 
-```sh
-weight-index pull Qwen/Qwen3-8B
-weight-index pull Qwen/Qwen3-8B --torrent
-weight-index share Qwen/Qwen3-8B
-```
+Models that people share show **Download** and **Share** on their page. Both open the model in your own torrent app. Torrent apps also share what they download until you remove it. Other people, a public tracker and a public lookup network can see your IP address.
 
-`pull` uses mirrors and Hugging Face. If they fail, it asks before getting the files from people who are sharing them. `--torrent` goes to those people first. Downloads never upload, and every file is checked against its SHA-256.
-
-`share` lets others download a model you have. It is off until you run it, it asks first, and it stops when you press Ctrl+C. It checks your files, opens them read-only and needs no key. Add `--root <folder>` if the model is not in the folder `pull` created, or `--open-port` if nobody can reach you. Other people, public trackers and the DHT can see your IP address.
+`weight-index share` and `pull --torrent` are in the source but not in a release. They still need an independent security review, so do not use them yet.
 
 ## Report an external seed
 

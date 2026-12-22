@@ -547,18 +547,30 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
           await page.unroute("**/api/sharing?*");
         }
         await button("Download").click();
-        await text("Other people sharing it, and the tracker that connects you, can see your IP address.");
-        await button("Copy download command").click();
-        assert.equal(await page.evaluate(() => navigator.clipboard.readText()),"weight-index pull Example/Shared --registry "+origin);
+        await text("Other people, a public tracker and a public lookup network can see your IP address.");
+        const link = "magnet:?xt=urn:btih:"+"c".repeat(40)+"&xt=urn:btmh:1220"+swarm+
+          "&dn=Example__Shared&tr=udp%3A%2F%2Ftracker.example.org%3A6969%2Fannounce";
+        assert.equal(await button("Open in torrent app").count(),1);
+        await text("The app also shares the model until you remove it there.");
         await button("Copy link").click();
         await text("Link copied");
-        assert.equal(await page.evaluate(() => navigator.clipboard.readText()),"magnet:?xt=urn:btih:"+"c".repeat(40)+"&xt=urn:btmh:1220"+swarm+
-          "&dn=Example__Shared&tr=udp%3A%2F%2Ftracker.example.org%3A6969%2Fannounce");
+        assert.equal(await page.evaluate(() => navigator.clipboard.readText()),link);
+        await dialog.getByText("Get it from Hugging Face instead").click();
+        await button("Copy download command").click();
+        assert.equal(await page.evaluate(() => navigator.clipboard.readText()),"weight-index pull Example/Shared --registry "+origin);
+        await button("Pick single files").click();
+        await dialog.getByRole("heading",{name:"Files"}).waitFor();
         await button("Close").click();
         await button("Share").click();
-        await page.getByText("Nothing is shared until you start it.").waitFor();
-        await button("Copy share command").click();
-        assert.equal(await page.evaluate(() => navigator.clipboard.readText()),"weight-index share Example/Shared --registry "+origin);
+        await page.getByText("Nothing is shared until you open the link.").waitFor();
+        await text("Other people, a public tracker and a public lookup network can see your IP address.");
+        await dialog.getByText("Example__Shared",{exact:true}).waitFor();
+        await page.evaluate(() => navigator.clipboard.writeText("untouched"));
+        await button("Copy link").click();
+        await text("Link copied");
+        assert.equal(await page.evaluate(() => navigator.clipboard.readText()),link);
+        // The released tool cannot share yet, so the page must not offer that command.
+        assert.equal(await dialog.getByText(/weight-index share|--torrent/).count(),0);
         for (const width of [390,320]) {
           await page.setViewportSize({width,height:800});
           assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth));

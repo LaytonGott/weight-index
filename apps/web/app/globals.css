@@ -253,11 +253,13 @@ dialog .about { margin:4px 0 0; font-size:15px; }
 .commands code { display:block; padding-right:16px; white-space:pre; overflow-wrap:normal; overflow-x:auto; scrollbar-width:none; mask-image:linear-gradient(90deg,#000 calc(100% - 16px),transparent); }
 .commands .budget { margin:12px 0 0; font-size:15px; }
 .commands .budget input { width:7ch; box-sizing:content-box; padding:5px 12px; text-align:center; }
-.commands ~ h3 { margin:0; font-size:16px; }
-.commands ~ .hint { margin:4px 0 0; }
-.commands ~ .retrieval { margin:12px 0 28px; padding:0; border:0; display:flex; flex-wrap:wrap; gap:0 20px; }
-.commands ~ .retrieval span { flex-basis:100%; }
-.commands ~ .secondary { margin:0 auto -10px; font-size:14px; color:var(--ink-3); }
+dialog .steps .notice { margin-top:8px; font-size:13px; line-height:20px; color:var(--ink-3); }
+.commands b { font-weight:600; overflow-wrap:anywhere; }
+.retrieval.open { margin:16px 0 0; padding:0; border:0; display:flex; flex-wrap:wrap; align-items:center; gap:4px 20px; }
+.retrieval.open .action { height:48px; margin:0; font-size:15px; box-shadow:none; }
+.retrieval.open span { flex-basis:100%; }
+.other .steps { margin:20px 0 16px; }
+.other > .secondary { margin:0 auto 14px; font-size:14px; color:var(--ink-3); }
 .steps ~ .more .guide-links { justify-content:center; margin:0 0 14px; }
 
 .event { padding:14px 0; border-top:1px solid var(--rule); }

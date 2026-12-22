@@ -26,7 +26,7 @@ If a task seems to need breaking a hard rule, stop and ask. Do not find a workar
 - pnpm workspace monorepo (pnpm only, never npm or yarn lockfiles).
 - `apps/web`: Next.js App Router, TypeScript, Tailwind CSS. API routes live in `apps/web/app/api/**/route.ts`. Default Node.js runtime; no Edge runtime.
 - `packages/db`: Drizzle ORM on Postgres. Schema in `packages/db/schema.ts`; migrations generated with drizzle-kit, never hand-edited after they ship.
-- `cli/`: Rust node client (`weight-index` CLI). Reads local files, answers challenges, signs with Ed25519. It never uploads file bytes.
+- `cli/`: Rust node client (`weight-index` CLI). Reads local files, answers challenges, signs with Ed25519. It never uploads file bytes to the registry. Only `share` sends them to other people.
 - TypeScript strict mode everywhere. No `any` without a comment saying why.
 
 ## Before you change code

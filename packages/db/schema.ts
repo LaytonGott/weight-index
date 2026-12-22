@@ -137,6 +137,10 @@ export const models = pgTable(
     redistributionAllowed: boolean("redistribution_allowed").notNull().default(false),
     /** Full BEP 52 SHA-256 in lowercase hex, without the multihash prefix. */
     btV2Infohash: text("bt_v2_infohash"),
+    /** Set together for a shared torrent, so any client can find it and the CLI can rebuild it. */
+    btV1Infohash: text("bt_v1_infohash"),
+    btPieceLength: integer("bt_piece_length"),
+    btTrackers: text("bt_trackers").array(),
     activeSeeders: integer("active_seeders").notNull().default(0),
     parameterCount: bigint("parameter_count", { mode: "number" }),
     createdAt: createdAt(),
@@ -153,6 +157,13 @@ export const models = pgTable(
     )`),
     check("models_infohash", sql`${t.btV2Infohash} IS NULL OR (
       ${t.redistributionAllowed} AND ${t.btV2Infohash} ~ '^[0-9a-f]{64}$'
+    )`),
+    check("models_swarm", sql`num_nonnulls(${t.btV1Infohash}, ${t.btPieceLength}, ${t.btTrackers}) = 0 OR (
+      num_nonnulls(${t.btV2Infohash}, ${t.btV1Infohash}, ${t.btPieceLength}, ${t.btTrackers}) = 4
+      AND ${t.btV1Infohash} ~ '^[0-9a-f]{40}$'
+      AND ${t.btPieceLength} BETWEEN 1048576 AND 67108864 AND (${t.btPieceLength} & (${t.btPieceLength} - 1)) = 0
+      AND cardinality(${t.btTrackers}) <= 4 AND array_position(${t.btTrackers}, NULL) IS NULL
+      AND array_to_string(${t.btTrackers}, ' ') ~ '^((udp|https?)://([a-z0-9-]{1,63}[.])+[a-z]{2,63}(:[0-9]{1,5})?/announce( |$))*$'
     )`),
     check("models_seeders", sql`${t.activeSeeders} >= 0 AND
       (${t.activeSeeders} = 0 OR ${t.btV2Infohash} IS NOT NULL)`),

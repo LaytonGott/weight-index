@@ -129,6 +129,19 @@ test("browser projection strips links and fails closed on hostile API fields", (
       {magnet:snapshot.magnet.replace(swarm,swarm.toUpperCase())},{magnet:snapshot.magnet+"&tr=forbidden"},{magnet:"javascript:alert(1)"},{active_seeders:undefined}]
       .map(fields => ({...entry,snapshots:[{...snapshot,...fields}]})),
   ]) assert.equal(project(altered).seeders,undefined);
+  const trackers = ["udp://tracker.example.org:6969/announce"], v1 = "c".repeat(40);
+  const shared = { bt_v1_infohash:v1, piece_length:8388608, trackers,
+    magnet:"magnet:?xt=urn:btih:"+v1+"&xt=urn:btmh:1220"+swarm+"&dn=Org__Sample&tr=udp%3A%2F%2Ftracker.example.org%3A6969%2Fannounce" };
+  const joined = (fields:object) => project({...entry,snapshots:[{...snapshot,swarm:{...shared,...fields}}]});
+  assert.equal(project(entry).shared,false);
+  assert.equal(joined({}).shared,true);
+  assert.doesNotMatch(JSON.stringify(joined({})), /magnet|infohash|tracker|a{64}|c{40}/);
+  for (const fields of [{magnet:shared.magnet+"&x.pe=10.0.0.1:1"},{magnet:"javascript:alert(1)"},{trackers:[]},
+    {bt_v1_infohash:"d".repeat(40)},{magnet:shared.magnet.replace("Sample","Other")}]) {
+    assert.equal(joined(fields).shared,false);
+    assert.equal(joined(fields).seeders,undefined);
+  }
+  assert.throws(() => joined({trackers:["https://tracker.example.org/announce?key=1"]}));
   for (const altered of [{...entry,hf_repo_id:"Org/x;bad"},{...entry,redistribution_allowed:"true"},{...entry,snapshots:[snapshot,snapshot]},
     ...[{sealed_at:null},{id:"$(command)"},{total_bytes:"-2"}]
       .map(fields => ({...entry,snapshots:[{...snapshot,...fields}]})),
@@ -518,6 +531,53 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
         await text(sha(Buffer.from("x")));
         assert.equal(await button("Copy magnet").count(),0);
         await button("Close").click();
+        await list();
+        // A model people already share leads with Download and Share.
+        await pg.pool.query("UPDATE models SET bt_v2_infohash=$1 WHERE hf_repo_id='Example/Shared'",[swarm]);
+        await pg.pool.query(`UPDATE models SET bt_v1_infohash=$1,bt_piece_length=8388608,
+          bt_trackers='{udp://tracker.example.org:6969/announce}' WHERE hf_repo_id='Example/Shared'`,["c".repeat(40)]);
+        await page.goto(origin+"/models/Example/Shared");
+        await page.getByText("We could not check how many are sharing right now.").waitFor();
+        assert.deepEqual(await page.locator(".keep button").allTextContents(),["Download","Share"]);
+        for (const [people,shown] of [[0,"Nobody is sharing this right now."],[7,"7 sharing now."]] as const) {
+          await page.route("**/api/sharing?*",route => route.fulfill({json:{sharing:people,checked_at:new Date().toISOString(),
+            snapshot_id:new URL(route.request().url()).searchParams.get("snapshot_id")}}));
+          await page.reload();
+          await page.getByText(shown).waitFor();
+          await page.unroute("**/api/sharing?*");
+        }
+        await button("Download").click();
+        await text("Other people sharing it, and the tracker that connects you, can see your IP address.");
+        await button("Copy download command").click();
+        assert.equal(await page.evaluate(() => navigator.clipboard.readText()),"weight-index pull Example/Shared --registry "+origin);
+        await button("Copy link").click();
+        await text("Link copied");
+        assert.equal(await page.evaluate(() => navigator.clipboard.readText()),"magnet:?xt=urn:btih:"+"c".repeat(40)+"&xt=urn:btmh:1220"+swarm+
+          "&dn=Example__Shared&tr=udp%3A%2F%2Ftracker.example.org%3A6969%2Fannounce");
+        await button("Close").click();
+        await button("Share").click();
+        await page.getByText("Nothing is shared until you start it.").waitFor();
+        await button("Copy share command").click();
+        assert.equal(await page.evaluate(() => navigator.clipboard.readText()),"weight-index share Example/Shared --registry "+origin);
+        for (const width of [390,320]) {
+          await page.setViewportSize({width,height:800});
+          assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth));
+          assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+        }
+        await page.setViewportSize({width:1280,height:720});
+        await button("Close").click();
+        await button("1 of 3").or(button("0 of 3")).click();
+        await dialog.getByRole("heading",{name:"Keep a copy"}).waitFor();
+        await button("Close").click();
+        // Losing permission removes the buttons and the link.
+        await button("Download").click();
+        await pg.pool.query("UPDATE models SET redistribution_allowed=false WHERE hf_repo_id='Example/Shared'");
+        await button("Copy link").click();
+        await text("No BitTorrent magnet available.");
+        await button("Close").click();
+        await page.reload();
+        await button("Setup details").waitFor();
+        assert.equal(await button("Share").count(),0);
         await list();
         for (let i=0; i<7; i++) {
           const repo = "Page/Model-" + i;

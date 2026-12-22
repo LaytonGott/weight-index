@@ -27,6 +27,10 @@ const snapshot = z.object({
   license_type: z.string(), license_name: z.string().nullable(),
   mirrors:z.array(z.string().url().startsWith("https:")).max(8).optional(),
   active_seeders: count.optional(), bt_v2_infohash: hash.optional(), magnet: z.string().optional(),
+  swarm: z.object({
+    bt_v1_infohash: z.string().regex(/^[0-9a-f]{40}$/), piece_length: count, magnet: z.string(),
+    trackers: z.array(z.string().regex(/^(?:udp|https?):\/\/[a-z0-9.-]{1,200}(?::[0-9]{1,5})?\/announce$/)).max(4),
+  }).optional(),
 });
 const model = z.object({
   kv_bytes:count.nullish(),max_context:count.nullish(),format:z.string().default("safetensors"), variant_type:z.string().default("base"),
@@ -41,13 +45,20 @@ const licenses = new Map([
   ["bsd_2_clause", "bsd-2-clause"], ["bsd_3_clause", "bsd-3-clause"],
 ]);
 
+// The link must say exactly what the other fields say, and nothing more.
+function described(repo: string, s: z.output<typeof snapshot>) {
+  if (!s.swarm) return true;
+  return s.swarm.magnet === "magnet:?xt=urn:btih:" + s.swarm.bt_v1_infohash + "&xt=urn:btmh:1220" + s.bt_v2_infohash +
+    "&dn=" + repo.replace("/","__") + s.swarm.trackers.map(url => "&tr=" + encodeURIComponent(url)).join("");
+}
+
 function retrieval(m: z.output<typeof model>) {
   const s = m.snapshots[0];
   const match = /^magnet:\?xt=urn:btmh:1220([a-f0-9]{64})$/.exec(s.magnet ?? "");
   return m.redistribution_allowed === true && m.license_type === s.license_type &&
     !!s.license_name && licenses.get(s.license_type) === s.license_name.toLowerCase() &&
-    match && match[1] === s.bt_v2_infohash && s.active_seeders !== undefined
-    ? s.magnet : undefined;
+    match && match[1] === s.bt_v2_infohash && s.active_seeders !== undefined && described(m.hf_repo_id, s)
+    ? s.swarm?.magnet ?? s.magnet : undefined;
 }
 
 // Keep the displayed catalog free of copyable retrieval data.
@@ -61,10 +72,12 @@ export const catalog = response.transform(page => ({
       !!license_name && licenses.get(snap.license_type)===license_name.toLowerCase();
     return {kv:m.kv_bytes,context:m.max_context,format:m.format,variant:m.variant_type,downloads:m.downloads,vram:m.vram_gb_estimate,eligible, mirrors:eligible?snap.mirrors??[]:[], id, hf_commit_sha, file_count, files_missing_sha256, bank_ready, verified_backup_count,
       license_name, total_bytes, sealed: snap.sealed_at, seeders: retrieval(m) ? active_seeders : undefined,
+      shared: !!snap.swarm && !!retrieval(m),
       repo: m.hf_repo_id, title: m.display_name, publisher: m.publisher, risk: m.risk };
   }),
 }));
 export type Model = z.output<typeof catalog>["models"][number];
+export const sharing = z.object({ snapshot_id: z.uuid(), sharing: count.nullable(), checked_at: z.iso.datetime() });
 export const manifest = z.object({
   snapshot_id: z.uuid(), hf_repo_id: z.string(), hf_commit_sha: z.string(), next_cursor,
   files: z.array(z.object({

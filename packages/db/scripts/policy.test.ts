@@ -84,6 +84,10 @@ test("source and artifact rules reject forbidden inputs before review",()=>{
   for (const bad of ["t."+"skip()","t."+"todo()","{sk"+"ip: process.env.X}", "#["+"cfg_attr(test, ignore)]"])
     assert.throws(()=>checkSource(page,bad),/Disabled test/);
   assert.throws(()=>checkSource("packages/db/api.ts","fetch(target)"),/network/);
+  const sharing="packages/db/sharing.ts";
+  checkSource(sharing,read(sharing));
+  assert.throws(()=>checkSource(sharing,read(sharing)+"fetch(target)"),/network/);
+  assert.throws(()=>checkSource("packages/db/api.ts",read(sharing)),/network/);
   assert.throws(()=>checkSource("cli/src/proof.rs","#["+"ignore]"),/Disabled/);
   assert.throws(()=>checkSource("packages/db/scripts/proof.test.ts","test."+"skip('proof')"),/Disabled/);
 });

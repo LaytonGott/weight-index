@@ -3,8 +3,8 @@
 import {useParams} from "next/navigation";
 import {useEffect,useState,type CSSProperties} from "react";
 import {ArrowLeft} from "lucide-react";
-import {bytes,family,manifest,useCatalog,useRead,type Model} from "../../../registry";
-import {AllFiles,Details,KeepCopy,Modal} from "../../../panels";
+import {bytes,family,manifest,sharing,useCatalog,useRead,type Model} from "../../../registry";
+import {AllFiles,Details,GetModel,KeepCopy,Modal,ShareModel} from "../../../panels";
 import {Publisher,tint} from "../../../marks";
 import {licenseName} from "../../../model-ui";
 import {pickerSpace} from "../../../storage";
@@ -17,6 +17,16 @@ function coverage(copies:number){
   if(copies===1)return "Only 1 copy is kept here. It needs 2 more to be safer.";
   if(copies===2)return "2 copies are kept here. It needs 1 more to be safer.";
   return copies.toLocaleString("en-US")+" copies are kept here. That meets the goal of 3, and more always help.";
+}
+
+// Why this model is safe, or not, from the number of people sharing it right now.
+function Sharing({pin}:{pin:Model}){
+  const page=useRead("/api/sharing?snapshot_id="+pin.id,sharing,0);
+  const people=page?.data?.snapshot_id===pin.id?page.data.sharing:null;
+  return <p className="why" role="status">{!page?"Checking who is sharing this...":people===null?
+    "People can share this model with each other. We could not check how many are sharing right now.":!people?
+    "Nobody is sharing this right now. If you have it, share it so others can still get it.":
+    <><b>{people.toLocaleString("en-US")} sharing now.</b> You can get it from them even if Hugging Face takes it down.</>}</p>;
 }
 
 // The first files of the pinned revision.
@@ -36,7 +46,7 @@ function FirstFiles({pin,all}:{pin:Model,all:()=>void}){
 export default function ModelPage(){
   const {org,repo}=useParams<{org:string,repo:string}>();
   const catalog=useCatalog("/api/models?limit=100",0);
-  const [panel,show]=useState<"copy"|"details"|"files">();
+  const [panel,show]=useState<"get"|"share"|"copy"|"details"|"files">();
   const [space,setSpace]=useState(0);
   useEffect(()=>{ setSpace(pickerSpace()); },[]);
   const pin=catalog?.data?.find(m=>m.repo.toLowerCase()===(org+"/"+repo).toLowerCase());
@@ -58,6 +68,12 @@ export default function ModelPage(){
           <div className="orb"><Publisher repo={pin.repo}/></div>
           <h1>{pin.title}</h1>
           <p className="line">{pin.publisher} &middot; {bytes(pin.total_bytes)} &middot; {licenseName(pin)}</p>
+          {pin.shared?<><Sharing pin={pin}/>
+          <div className="keep">
+            <button className="action" onClick={()=>show("get")}>Download</button>
+            <button className="action quiet" onClick={()=>show("share")}>Share</button>
+          </div>
+          <p className="need">Free. Download it to use it. Share it to keep it available.</p></>:<>
           <p className="why">{coverage(copies)}</p>
           <div className="keep">
             <button className="action" onClick={()=>show(pin.eligible||paused?"copy":"details")}>
@@ -65,7 +81,7 @@ export default function ModelPage(){
             </button>
           </div>
           <p className="need">{paused?"New copies cannot be checked right now.":pin.eligible?
-            "Free. Uses "+bytes(pin.total_bytes)+" on your drive.":"For people who already have this model."}</p>
+            "Free. Uses "+bytes(pin.total_bytes)+" on your drive.":"For people who already have this model."}</p></>}
         </header>
         <div className="facts">
           <section>
@@ -76,7 +92,8 @@ export default function ModelPage(){
               <dt>Checksums</dt>{pin.files_missing_sha256
                 ?<dd className="pending">{pin.files_missing_sha256} pending</dd>
                 :<dd className="complete">Complete</dd>}
-              {pin.seeders!==undefined&&<><dt>Seeders</dt><dd>{pin.seeders.toLocaleString("en-US")}</dd></>}
+              {pin.shared?<><dt>Checked copies</dt><dd><button className="inline" onClick={()=>show("copy")}>{copies} of 3</button></dd></>:
+                pin.seeders!==undefined&&<><dt>Seeders</dt><dd>{pin.seeders.toLocaleString("en-US")}</dd></>}
             </dl>
           </section>
           <FirstFiles pin={pin} all={()=>show("files")}/>
@@ -92,7 +109,7 @@ export default function ModelPage(){
       </>}
     </main>
     {panel&&pin&&<Modal close={()=>show(undefined)}>
-      {panel==="copy"?<KeepCopy pin={pin} spaceGB={space} more={()=>show("details")}/>:panel==="files"?<AllFiles pin={pin}/>:<Details pin={pin} spaceGB={space}/>}
+      {panel==="get"?<GetModel pin={pin} files={()=>show("files")}/>:panel==="share"?<ShareModel pin={pin}/>:panel==="copy"?<KeepCopy pin={pin} spaceGB={space} more={()=>show("details")}/>:panel==="files"?<AllFiles pin={pin}/>:<Details pin={pin} spaceGB={space}/>}
     </Modal>}
   </>;
 }

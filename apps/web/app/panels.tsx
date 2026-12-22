@@ -143,8 +143,8 @@ export function Guide() {
   </>;
 }
 
-function Retrieval({ pin }: { pin: Model }) {
-  const [status, setStatus] = useState<"idle" | "pending" | "revoked" | "copied" | "error">("idle");
+function Retrieval({ pin, open = false }: { pin: Model, open?: boolean }) {
+  const [status, setStatus] = useState<"idle" | "pending" | "revoked" | "copied" | "opened" | "error">("idle");
   const pending = useRef<AbortController | null>(null);
   useEffect(() => () => pending.current?.abort(), []);
   async function copy() {
@@ -170,14 +170,31 @@ function Retrieval({ pin }: { pin: Model }) {
       setStatus(current => current === "revoked" ? current : "error");
     } finally { pending.current = null; }
   }
+  // Hand a fresh link to the visitor's own torrent app. Nothing downloads in the browser.
+  async function launch() {
+    if (pending.current) return;
+    const controller = new AbortController();
+    pending.current = controller;
+    setStatus("pending");
+    try {
+      const magnet = await freshMagnet(pin, controller.signal);
+      controller.signal.throwIfAborted();
+      if (magnet) location.assign(magnet);
+      setStatus(magnet ? "opened" : "revoked");
+    } catch { setStatus("error"); }
+    finally { pending.current = null; }
+  }
   return <section className="retrieval">
     {pin.seeders === undefined || status === "revoked"
       ? <p role="status">No BitTorrent magnet available.</p>
       : <>
-        <p><span className="mono">{pin.seeders}</span> active {pin.seeders === 1 ? "seeder" : "seeders"} reported. Reachability is unconfirmed. Check the publisher terms. Using a public DHT reveals your network address to peers.</p>
-        <button className="secondary" onClick={copy} disabled={status === "pending"}><Magnet size={16}/>Copy magnet</button>
+        {pin.shared ? !open && <p>People share this model over BitTorrent. They can see your IP address.</p> :
+        <p><span className="mono">{pin.seeders}</span> active {pin.seeders === 1 ? "seeder" : "seeders"} reported. Reachability is unconfirmed. Check the publisher terms. Using a public DHT reveals your network address to peers.</p>}
+        {open && <button className="secondary" onClick={launch} disabled={status === "pending"}><Magnet size={16}/>Open in torrent app</button>}
+        <button className="secondary" onClick={copy} disabled={status === "pending"}>{open ? <Copy size={16}/> : <Magnet size={16}/>}{open ? "Copy link" : "Copy magnet"}</button>
         <span role="status">
-          {status === "copied" && "Magnet copied"}
+          {status === "copied" && (open ? "Link copied" : "Magnet copied")}
+          {status === "opened" && "Nothing opened? Install a torrent app such as qBittorrent, or copy the link."}
           {status === "pending" && "Checking permission..."}
           {status === "error" && "Could not copy. Check permission and try again."}
         </span>
@@ -317,6 +334,52 @@ export function Details({ pin, spaceGB }: { pin: Model, spaceGB?: number }) {
       <Files pin={pin}/>
       <Revision pin={pin}/>
     </div>
+  </>;
+}
+
+const addressNotice = "Other people sharing it, and the tracker that connects you, can see your IP address.";
+
+// Get the files from Hugging Face or, if it is gone, from people who still have them.
+export function GetModel({ pin, files }: { pin: Model, files: () => void }) {
+  const origin = registryOrigin();
+  return <>
+    <h2 tabIndex={-1} id="panel-title">Download</h2>
+    <p className="about"><bdi>{pin.title}</bdi>, {bytes(pin.total_bytes)}. Every file is checked, so you get the real model.</p>
+    {!origin ? <p>Open this page over HTTPS to get the commands.</p> : <ol className="steps commands">
+      <li><Install origin={origin} title={<strong>Install the tool</strong>}/></li>
+      <li>
+        <strong>Download the model</strong>
+        <span>Uses Hugging Face. If that is blocked, it asks before getting the files from people sharing them.</span>
+        <CopyValue label="download command" text={"weight-index pull " + pin.repo + " --registry " + origin}/>
+      </li>
+    </ol>}
+    <h3>Or use a torrent app</h3>
+    <p className="hint">{addressNotice}</p>
+    <Retrieval pin={pin} open/>
+    <button className="secondary" onClick={files}>Pick single files <ChevronRight size={15} aria-hidden="true"/></button>
+  </>;
+}
+
+// Sharing starts only from the visitor's own command.
+export function ShareModel({ pin }: { pin: Model }) {
+  const origin = registryOrigin();
+  return <>
+    <h2 tabIndex={-1} id="panel-title">Share</h2>
+    <p className="about">Let other people download <bdi>{pin.title}</bdi> from your computer. Nothing is shared until you start it.</p>
+    {!origin ? <p>Open this page over HTTPS to get the commands.</p> : <ol className="steps commands">
+      <li><Install origin={origin} title={<strong>Install the tool</strong>}/></li>
+      <li>
+        <strong>Download the model</strong>
+        <span>Skip this if you already downloaded it with the tool.</span>
+        <CopyValue label="download command" text={"weight-index pull " + pin.repo + " --registry " + origin}/>
+      </li>
+      <li>
+        <strong>Start sharing</strong>
+        <span>Keep the window open. Press Ctrl+C to stop.</span>
+        <CopyValue label="share command" text={"weight-index share " + pin.repo + " --registry " + origin}/>
+      </li>
+    </ol>}
+    <p className="hint">{addressNotice}</p>
   </>;
 }
 

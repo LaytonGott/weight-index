@@ -11,6 +11,7 @@
     "./profiles": "./profiles.ts",
     "./mirrors": "./mirrors.ts",
     "./seeding": "./seeding.ts",
+    "./sharing": "./sharing.ts",
     "./catalog": "./catalog.ts",
     "./challenges": "./challenges.ts",
     ".": "./schema.ts",

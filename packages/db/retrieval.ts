@@ -2,8 +2,20 @@ import type { Model, ModelSnapshot } from "./schema";
 
 /** The only public projection of swarm metadata. Never spread raw rows into JSON. */
 type Policy = Pick<Model, "id" | "redistributionAllowed" | "currentHfCommitSha" |
-  "licenseType" | "licenseName" | "btV2Infohash">;
+  "licenseType" | "licenseName" | "btV2Infohash"> &
+  Partial<Pick<Model, "hfRepoId" | "btV1Infohash" | "btPieceLength" | "btTrackers">>;
 type Revision = Pick<ModelSnapshot, "modelId" | "sealedAt" | "hfCommitSha" | "licenseType" | "licenseName">;
+
+/** What a client needs to join, or rebuild, a torrent people already share. */
+function publicSwarm(model: Policy, hash: string) {
+  const { hfRepoId, btV1Infohash:v1, btPieceLength:piece, btTrackers:trackers } = model;
+  if (!hfRepoId || !v1 || !/^[0-9a-f]{40}$/.test(v1) || !piece || !trackers) return {};
+  return { swarm: {
+    bt_v1_infohash: v1, piece_length: piece, trackers,
+    magnet: `magnet:?xt=urn:btih:${v1}&xt=urn:btmh:1220${hash}&dn=${hfRepoId.replace("/","__")}` +
+      trackers.map(url => "&tr=" + encodeURIComponent(url)).join(""),
+  } };
+}
 
 export function publicRetrieval(model: Policy, snapshot: Revision, liveCount: number, mirrors?:string[]) {
   const hash = model.btV2Infohash;
@@ -22,5 +34,6 @@ export function publicRetrieval(model: Policy, snapshot: Revision, liveCount: nu
     magnet: `magnet:?xt=urn:btmh:1220${hash}`,
     magnet_uri: `magnet:?xt=urn:btmh:1220${hash}`,
     active_seeders: liveCount,
+    ...publicSwarm(model, hash),
   };
 }

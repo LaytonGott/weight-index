@@ -253,6 +253,10 @@ dialog .about { margin:4px 0 0; font-size:15px; }
 .commands code { display:block; padding-right:16px; white-space:pre; overflow-wrap:normal; overflow-x:auto; scrollbar-width:none; mask-image:linear-gradient(90deg,#000 calc(100% - 16px),transparent); }
 .commands .budget { margin:12px 0 0; font-size:15px; }
 .commands .budget input { width:7ch; box-sizing:content-box; padding:5px 12px; text-align:center; }
+.commands ~ h3 { margin:0; font-size:16px; }
+.commands ~ .hint { margin:4px 0 0; }
+.commands ~ .retrieval { margin:12px 0 28px; padding:0; border:0; display:flex; flex-wrap:wrap; gap:0 20px; }
+.commands ~ .retrieval span { flex-basis:100%; }
 .commands ~ .secondary { margin:0 auto -10px; font-size:14px; color:var(--ink-3); }
 .steps ~ .more .guide-links { justify-content:center; margin:0 0 14px; }
 
@@ -332,7 +336,10 @@ dialog a.download { display:block; font-size:14px; margin:10px 0; overflow-wrap:
 .orb .avatar img { width:47px; height:47px; }
 .hero h1 { margin:32px 0 8px; font-size:40px; line-height:48px; letter-spacing:-.04em; }
 .line { font-size:18px; line-height:28px; color:var(--ink-2); }
-.keep { display:flex; justify-content:center; margin-top:28px; }
+.keep { display:flex; justify-content:center; gap:12px; margin-top:28px; }
+.action.quiet { background:white; color:var(--navy); box-shadow:inset 0 0 0 1px var(--rule); }
+.action.quiet:hover:enabled { background:#f4f6fb; color:var(--navy); }
+.facts .inline { color:var(--blue); font-weight:500; }
 .why { max-width:460px; margin:20px auto 0; font-size:18px; line-height:28px; color:var(--ink); text-wrap:balance; }
 .need { margin-top:16px; font-size:15px; line-height:24px; color:var(--ink-2); }
 .facts { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:56px 72px; margin-top:72px; }

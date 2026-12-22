@@ -2,7 +2,7 @@
 
 A free registry for preserving open-weight models. It records Hugging Face revisions and file checksums. It never hosts, proxies or distributes model files.
 
-The registry supports metadata for optional, license-gated BitTorrent v2 discovery through public DHT. It runs no tracker. See [community retrieval](docs/ARCHITECTURE.md#community-retrieval) for the eligibility rules and API boundary.
+People can download eligible models from each other over BitTorrent, even if the original goes offline. The registry holds no model files and runs no tracker. See [community retrieval](docs/ARCHITECTURE.md#community-retrieval) for the eligibility rules and API boundary.
 
 The registry supports metadata import, signed registration, storage budgets, single-use verification challenges and public preservation metrics. The [API contract](docs/ARCHITECTURE.md#api-contract-v2) covers signed writes and public reads. Browse `/api/models`, page through `/api/manifest?snapshot_id=<uuid>` or check `/api/stats`. Byte totals are decimal strings. Use the CLI to verify a local snapshot.
 
@@ -24,7 +24,7 @@ pnpm dev
 
 Open http://127.0.0.1:3000. The dashboard reads the public APIs. Use the web login described below. If the database is unavailable, the page shows a retry option. Contributor instructions remain available.
 
-Search by publisher or repository, then open a model to see the current commit, file checksums and verification command. The overview includes critical models in the at-risk total. The table splits these groups into zero backups and one or two backups. A seeder count reflects recent reports. Use Refresh to update counts. Copy magnet checks current permission again before writing to the clipboard.
+Search by publisher or repository, then open a model to see the current commit, file checksums and verification command. The overview includes critical models in the at-risk total. The table splits these groups into zero backups and one or two backups. A seeder count reflects recent reports. Use Refresh to update counts. Models that people already share show how many are sharing now, with Download and Share buttons. Copying or opening a link checks current permission again.
 
 ## Import metadata
 
@@ -111,6 +111,18 @@ weight-index profile hide --registry http://127.0.0.1:3000
 
 Publishing links a random ID to the repositories you verify and the UTC dates of your proofs. All required file challenges must start after you opt in. Open **Recent activity** on the dashboard and select a contributor to see up to 20 current backups. The panel refreshes every 30 seconds while visible. Hiding removes public attribution on the next read. Others may have saved earlier results. Publishing again starts with a different ID. Similar model choices and dates could link it to the old ID. Status checks use one signed request. Publishing or hiding uses two. Profile visibility never changes preservation counts.
 
+## Download from people, and share
+
+```sh
+weight-index pull Qwen/Qwen3-8B
+weight-index pull Qwen/Qwen3-8B --torrent
+weight-index share Qwen/Qwen3-8B
+```
+
+`pull` uses mirrors and Hugging Face. If they fail, it asks before getting the files from people who are sharing them. `--torrent` goes to those people first. Downloads never upload, and every file is checked against its SHA-256.
+
+`share` lets others download a model you have. It is off until you run it, it asks first, and it stops when you press Ctrl+C. It checks your files, opens them read-only and needs no key. Add `--root <folder>` if the model is not in the folder `pull` created, or `--open-port` if nobody can reach you. Other people, public trackers and the DHT can see your IP address.
+
 ## Report an external seed
 
 Seeding is optional. A public DHT exposes your network address to other peers. Check the exact publisher terms and required notices before sharing. Use your own BitTorrent v2 client only for eligible files. The registry never starts, stops or contacts a torrent client.
@@ -126,10 +138,11 @@ Reports expire after one hour. Renew only while sharing. Withdraw the report and
 
 ## Publish a verified swarm as an operator
 
-Use the offline verifier role and trusted originals after building the challenge bank. On the verifier machine, supply a tracker-free v2 metainfo file prepared independently. Only the strict [supported profile](docs/ARCHITECTURE.md#offline-swarm-publication) qualifies. Nothing copies this file into the registry.
+Use the offline verifier role and trusted originals after building the challenge bank. On the verifier machine, supply a tracker-free v2 metainfo file prepared independently. Only the strict [supported profile](docs/ARCHITECTURE.md#offline-swarm-publication) qualifies. Nothing copies this file into the registry. To list a torrent that people already share, use `shared` instead of `publish`. The verifier rebuilds it from your originals and lists it only if every byte agrees. See [shared torrents](docs/ARCHITECTURE.md#shared-torrents).
 
 ```sh
 pnpm swarm publish <snapshot-uuid> <absolute-private-directory> <absolute-metainfo-file>
+pnpm swarm shared <snapshot-uuid> <absolute-private-directory> <absolute-metainfo-file>
 pnpm swarm revoke <snapshot-uuid>
 ```
 
@@ -180,7 +193,7 @@ weight-index pull --registry <origin> --snapshot <uuid> --out <directory>
 weight-index advertise-mirror --registry <origin> --snapshot <uuid> --url <public-https-directory>
 ```
 
-Pull needs no node key. It contacts verified public mirrors directly and checks each SHA-256. Retry interrupted transfers with the same directory. If mirrors fail it downloads directly from the pinned Hugging Face revision. Use `--file <path>` for one file, or `--magnet` to request an available tracker-free magnet for an external client before falling back to Hugging Face. Run a BitTorrent client only if you choose to share your address with peers.
+Pull needs no node key. It contacts verified public mirrors directly and checks each SHA-256. Retry interrupted transfers with the same directory. If mirrors fail it downloads directly from the pinned Hugging Face revision. Use `--file <path>` for one file, or `--magnet` to print an available magnet for an external client before falling back to Hugging Face. Run a BitTorrent client only if you choose to share your address with peers.
 
 Advertising requires a registered key and explicit permission to redistribute. Mirror operators must serve the exact manifest paths relative to the directory. An independent verifier must approve the bytes before the address appears. See [community retrieval](docs/ARCHITECTURE.md#community-retrieval).
 

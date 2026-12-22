@@ -14,12 +14,12 @@ It is a ledger, not a mirror. See the hard rules in `AGENTS.md`.
 - Node registration by immutable Ed25519 public key.
 - Random byte range challenges that prove a node holds a file.
 - Verified independent backup counts and public stats.
-- Optional, license-gated BitTorrent v2 discovery for external clients using public DHT.
+- Optional, license-gated BitTorrent discovery, so people can download a model from each other when its publisher or host is gone.
 
 **Out of scope, permanently**
 
 - Hosting, caching, serving, proxying or relaying weight bytes.
-- Central trackers, peer lists, registry participation in DHT or swarms, torrent file hosting, web seeds and IPFS pins.
+- Running a tracker, peer lists, registry participation in DHT or swarms, torrent file hosting and IPFS pins.
 - Any PII: emails, real names, IP addresses, locations, user agents, private hostnames. Advertised public mirror domains are permitted.
 
 ## Repository layout
@@ -59,7 +59,7 @@ Defined in `packages/db/schema.ts`.
 
 | Table | Purpose |
 |---|---|
-| `models` | Hugging Face repo id, display name, publisher, `origin_country` (publisher ISO country code), `license_type`, `current_hf_commit_sha`, `redistribution_allowed`, nullable `bt_v2_infohash` and `active_seeders`. |
+| `models` | Hugging Face repo id, display name, publisher, `origin_country` (publisher ISO country code), `license_type`, `current_hf_commit_sha`, `redistribution_allowed`, nullable `bt_v2_infohash` and `active_seeders`. A shared torrent also sets `bt_v1_infohash`, `bt_piece_length` and `bt_trackers` together. |
 | `model_snapshots` | One row per (model, Hugging Face commit). Records `license_type`, `license_name` and `origin_country` at ingestion. Immutable once `sealed_at` is set. |
 | `model_files` | One row per file in a snapshot: path, size, `is_lfs`, SHA-256 (nullable), git blob SHA-1 for non-LFS files. Immutable once its snapshot is sealed. |
 | `file_checksums` | One optional SHA-256 per sealed non-LFS file, append-only and writable only by a trusted verifier. |
@@ -83,11 +83,11 @@ Defined in `packages/db/schema.ts`.
 
 ## Community retrieval
 
-The registry hosts zero weights and runs zero trackers. A contributor can choose to seed a specific revision through an external BitTorrent v2 client using public DHT. Participation exposes network addresses to other peers. The registry never collects these addresses. Cold backups are the default.
+The registry hosts zero weights and runs zero trackers. A contributor can choose to share a specific revision with `weight-index share` or an external BitTorrent client. Nothing is shared until they start it. Participation exposes network addresses to other peers. The registry never collects these addresses. Cold backups are the default.
 
 1. Ingestion sets `redistribution_allowed` to true only for a single explicit `mit`, `apache-2.0`, `bsd-2-clause` or `bsd-3-clause` declaration. A matching Hugging Face license tag can supply a missing declaration. Missing, ambiguous, conflicting, custom and gated cases default to false. This flag is a metadata filter. Contributors still need to check the exact terms and preserve required notices.
 2. A trusted publisher must independently validate the torrent against the complete sealed snapshot before setting its hash. Store the full [BEP 52](https://www.bittorrent.org/beps/bep_0052.html) SHA-256 of the bencoded info dictionary as 64 lowercase hex characters. File checksums and the Git commit cannot supply this value. Ingestion leaves it null until validated.
-3. Only API endpoints may expose hashes or magnets. Use `publicRetrieval(model, snapshot, liveCount)` from `@weight-index/db/retrieval`. Omit both fields unless `redistribution_allowed = true`, the sealed snapshot matches the current commit and license, and the hash is valid. Construct only `magnet:?xt=urn:btmh:1220<hash>` per [BEP 9](https://www.bittorrent.org/beps/bep_0009.html). Never include trackers, peer addresses or alternate sources. Never serialize a raw model row or cache a retrieval response across policy changes.
+3. Only API endpoints may expose hashes or magnets. Use `publicRetrieval(model, snapshot, liveCount)` from `@weight-index/db/retrieval`. Omit both fields unless `redistribution_allowed = true`, the sealed snapshot matches the current commit and license, and the hash is valid. The `magnet` field stays exactly `magnet:?xt=urn:btmh:1220<hash>` per [BEP 9](https://www.bittorrent.org/beps/bep_0009.html), because released clients check it. A shared torrent adds the `swarm` object described below, whose magnet may name published trackers. Never include peer addresses. Never serialize a raw model row or cache a retrieval response across policy changes.
 4. Changes to the commit, license or permission clear the swarm. Removing or replacing the hash resets the opt-ins and count. Revocation stops registry discovery but cannot recall magnets already shared elsewhere.
 5. The catalog reads `active_seeders` from the `live_seeders` view. The legacy stored counter is ignored. Count one current report per active key per snapshot only with complete recent proof coverage. A report expires after one hour. The `is_seeding` flag records opt-in intent and may remain set after expiry. Neither field is proof of storage or reachability. Reports never reserve capacity.
 
@@ -98,6 +98,20 @@ Run the verifier in a private environment with read-only originals and a trusted
 The supported [BEP 52](https://www.bittorrent.org/beps/bep_0052.html) profile has exactly two top-level keys, `info` and `piece layers`. Use a pure v2 file tree of exact manifest paths without a wrapper directory. Set `name` to the repository component after the slash, `meta version` to 2 and `piece length` to 1048576. Each file uses only `length` and, for nonempty files, `pieces root`. Other optional metadata, including creation dates, trackers, web seeds and hybrid keys, is rejected. To prepare compatible metadata offline with libtorrent 2, use a directory named after the repository, add its files to a file storage object, select v2-only mode and a 1 MiB piece length, and hash the files locally. From the generated dictionary retain only `info` and `piece layers`, then bencode it. Check the final file with the verifier before sharing. The synthetic `fixtures/bep52.json` reference uses libtorrent 2.0.12 and records each filename with its byte length and repeated byte value.
 
 The verifier reconstructs canonical bencoding from the sealed snapshot while checking trusted SHA-256 for every local file. It hashes 16 KiB blocks, pads with zero hashes and omits padding-only piece hashes. It compares the whole metainfo in constant time for equal lengths. Only SHA-256 of the encoded info dictionary is published. No bytes or metadata files go to the web app. Bound inputs to 10,000 files, 128 path components and 32 MiB of metainfo, with a separate conservative memory budget for piece hashes and paths.
+
+### Shared torrents
+
+Many models already have a torrent with people sharing it. Joining that swarm is better than starting an empty one, but only for exactly the same files. `pnpm swarm shared <snapshot> <root> <metainfo>` lists such a torrent. The verifier rebuilds the whole info dictionary from local originals that match every trusted SHA-256 and requires identical bytes, so a renamed, added, missing or changed file fails. Everything outside `info` is ignored except tracker addresses. Only `udp`, `http` and `https` URLs with a public DNS name and the path `/announce` are kept, at most four.
+
+The supported layout carries version 1 and version 2 of the format together. `name` is the repository with `/` replaced by `__`. Files follow the byte order of their path components. Every file starts on a new piece, and the gap before it is an entry with attribute `p` and path `.pad/<file number>-<length>`. The piece length is a power of two from 1 MiB to 64 MiB. `.gitattributes` is left out, because it holds only Git settings and existing torrents do not include it. No other file may be absent. `cli/src/torrent.rs` and `packages/db/scripts/torrent.ts` build this layout and must stay byte-for-byte identical. Both read `fixtures/hybrid.json`, which a third, separate program generated.
+
+An eligible snapshot with a shared torrent has `swarm`: `bt_v1_infohash` (40 lowercase hex), `piece_length`, `trackers` and `magnet`. The magnet is `magnet:?xt=urn:btih:<v1>&xt=urn:btmh:1220<v2>&dn=<name>` followed by `&tr=<encoded URL>` for each tracker, in order. Clients rebuild it from the other fields and refuse any difference. A change of hash, commit, license or permission clears all of it through database triggers.
+
+`GET /api/sharing?snapshot_id=<uuid>` returns `snapshot_id`, `sharing` and `checked_at`. `sharing` is the largest number of full copies any published HTTP tracker reports, or null if none answered. The server requests the tracker's totals page, which contains counts and no addresses. This does not join the swarm. The count includes people who came from other sites. One person may be counted twice, and nothing in it proves possession. Responses are cached for five minutes, or one minute when unknown. A snapshot without an eligible shared torrent returns 404.
+
+`weight-index pull` tries mirrors, then Hugging Face. If both fail and a shared torrent exists, it asks before connecting to other people. `--torrent` goes to them first. It checks that the torrent lists only manifest files with exact sizes, downloads into `.weight-index-swarm` inside the output folder with uploads disabled, and moves a file out only after its SHA-256 matches. The version 1 hash is SHA-1, so it only finds the torrent. SHA-256 decides what is kept.
+
+`weight-index share` checks every file, rebuilds the torrent locally and compares both hashes before any connection. It therefore works even when nobody else is sharing. It asks first unless `--yes` is given, opens files read-only and stops when the command ends. `--open-port` asks the router to accept incoming connections. No key is needed and nothing is reported to the registry. The BitTorrent engine is the `librqbit` crate, pinned to an exact version. Review its updates as a trust boundary change. Peers, trackers and the DHT see the contributor's IP address.
 
 ## Challenge protocol: random byte range
 
@@ -334,7 +348,7 @@ Filter with `snapshot_id` for one current UUID, `q` for a case-insensitive liter
 }
 ```
 
-The single current snapshot may also include `bt_v2_infohash`, `magnet` and `active_seeders` through the shared retrieval projection. Omit all three if the gate fails. Never expose private addresses, node identities or remaining challenge inventory.
+The single current snapshot may also include `bt_v2_infohash`, `magnet` and `active_seeders` through the shared retrieval projection. A shared torrent adds `swarm`. Omit all of them if the gate fails. Never expose private addresses, node identities or remaining challenge inventory.
 
 ### Community retrieval
 
@@ -380,7 +394,7 @@ The storage picker at `/contribute` compares each current revision's full byte s
 
 The model page shows verified coverage separately from public mirrors. File pages are pinned to the repository, snapshot and commit. View all files gives access to each trusted SHA-256 or shows a pending state. Revision details expose the repository, commit and snapshot ID. Verification commands require complete checksums, available challenges and a suitable registry origin. The setup guide converts a whole number of decimal GB to bytes and suggests enough space for the selected revision. Copying instructions never registers a key or verifies a copy. The CLI rechecks the current revision and the complete manifest.
 
-The client discards magnet strings and infohashes after checking eligibility. Only an explicit copy action requests fresh permission for that pin. The action requires a single current match, an allowed license, the redistribution flag and an exact tracker-free BitTorrent v2 magnet matching the API hash. Failed reads never copy old data. Changes after a successful read cannot recall previously disclosed links. The browser never starts a client, connects to peers or fetches model bytes.
+The client discards magnet strings and infohashes after checking eligibility. Only an explicit copy action requests fresh permission for that pin. The action requires a single current match, an allowed license, the redistribution flag and an exact magnet that matches the other API fields. **Open in torrent app** makes the same check, then hands the link to the visitor's own app. Failed reads never copy old data. Changes after a successful read cannot recall previously disclosed links. The browser never starts a client, connects to peers or fetches model bytes.
 
 ## CLI verification
 
@@ -407,7 +421,7 @@ Model discovery and downloads
 
 Migration 0026 adds format, variant_type, vram_gb_estimate and downloads to the mutable model projection. GET /api/models, model details and /catalog.jsonl expose these fields. The sync reads pinned metadata, leaves community origin unknown and uses publisher download counts for ranking. Format follows the manifest and variant labels follow repository names. VRAM is a rough estimate of 110% of weight size plus 1 GB, using the smallest GGUF group including its shards. Frontier Base filters major publishers with at least 30 GB of base files. Coding uses repository names.
 
-The pull command defaults to the public registry. It checks verified mirrors first. With --magnet it offers a validated external magnet if mirrors fail, leaving retrieval to the user. Otherwise it connects directly to the pinned Hugging Face HTTPS path, following HTTPS redirects with public DNS checks. The optional --file argument selects one exact path. Every completed file must match the trusted manifest. Browser links go straight to Hugging Face and require manual hash checks. Neither path sends bytes through the registry.
+The pull command defaults to the public registry. It checks verified mirrors first. With --magnet it offers a validated external magnet if mirrors fail, leaving retrieval to the user. See [shared torrents](#shared-torrents) for downloads from other people. Otherwise it connects directly to the pinned Hugging Face HTTPS path, following HTTPS redirects with public DNS checks. The optional --file argument selects one exact path. Every completed file must match the trusted manifest. Browser links go straight to Hugging Face and require manual hash checks. Neither path sends bytes through the registry.
 
 ## Discovery and public indexing
 

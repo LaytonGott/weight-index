@@ -7,6 +7,7 @@ mod node;
 mod profile;
 mod pull;
 mod seeding;
+mod swarm;
 mod verify;
 
 use clap::{Args, Parser, Subcommand};
@@ -27,8 +28,10 @@ struct Cli {
 enum Command {
     /// Create a new identity without overwriting an existing key.
     Init,
-    /// Retrieve directly from verified public HTTPS mirrors. No signing key needed.
+    /// Download a model from mirrors, Hugging Face or people sharing it. No signing key needed.
     Pull(pull::Options),
+    /// Let other people download a model you have. Off until you run this. They see your IP address.
+    Share(pull::Share),
     /// Search the live catalog by repository and estimated GPU memory.
     Search(pull::Search),
     /// Hash local model files in place against the public catalog. No uploads.
@@ -144,6 +147,7 @@ fn run(cli: Cli) -> Result<(), &'static str> {
     }
     match cli.command {
         Command::Search(options) => return pull::search(options),
+        Command::Share(options) => return pull::share(options),
         Command::Scan(options) => return discovery::scan(options),
         Command::Update { check } => return discovery::update(check),
         _ => {}
@@ -154,7 +158,11 @@ fn run(cli: Cli) -> Result<(), &'static str> {
         .ok_or("No home directory. Specify --key.")?;
     let load = || identity::load(&key_path).map_err(|_| "Cannot load private key.");
     let (path, budget, expected) = match cli.command {
-        Command::Pull(_) | Command::Search(_) | Command::Scan(_) | Command::Update { .. } => {
+        Command::Pull(_)
+        | Command::Share(_)
+        | Command::Search(_)
+        | Command::Scan(_)
+        | Command::Update { .. } => {
             unreachable!()
         }
         Command::AdvertiseMirror {

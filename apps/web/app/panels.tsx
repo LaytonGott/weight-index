@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowLeft, ArrowRight, Check, ChevronRight, Copy, Download, File, Magnet, X } from "lucide-react";
+import { Activity } from "./activity";
 import { CoverageRing, licenseName, risks } from "./model-ui";
 import { Publisher } from "./marks";
 import { storageGB } from "./storage";
@@ -88,18 +89,22 @@ function Setup({ space = 50 }: { space?: number }) {
   </>;
 }
 
-export function Guide({ join, space }: { join: boolean, space?: number }) {
-  const [setup, setSetup] = useState(join);
-  const title = useRef<HTMLHeadingElement>(null);
-  function switchGuide(next: boolean) {
-    setSetup(next);
-    title.current?.focus({preventScroll:true});
-    title.current?.closest(".panel-body")?.scrollTo(0,0);
-  }
+export function Guide({ join = false, space }: { join?: boolean, space?: number }) {
+  const start = join ? "setup" : "guide";
+  const [view, setView] = useState<"guide" | "setup" | "activity">(start);
+  const shown = useRef(view);
+  useEffect(() => {
+    // Switching views removes the focused button, so move focus to the new title.
+    if (shown.current === view) return;
+    shown.current = view;
+    const title = document.getElementById("panel-title");
+    title?.focus({ preventScroll: true });
+    title?.closest(".panel-body")?.scrollTo(0, 0);
+  }, [view]);
   return <>
-    {!join && setup && <button className="help" onClick={() => switchGuide(false)}><ArrowLeft size={15}/>How it works</button>}
-    <h2 id="panel-title" tabIndex={-1} ref={title}>{setup ? "Contribute storage" : "How it works"}</h2>
-    {setup ? <Setup space={space}/> : <>
+    {view !== start && <button className="help" onClick={() => setView(start)}><ArrowLeft size={15}/>How it works</button>}
+    {view === "activity" ? <Activity/> : <h2 id="panel-title" tabIndex={-1}>{view === "setup" ? "Contribute storage" : "How it works"}</h2>}
+    {view === "setup" ? <Setup space={space}/> : view === "guide" && <>
       <p>Volunteers keep model files on their own disks. The registry tracks each revision and checks who still has a copy.</p>
       <h3>Which models need help?</h3>
       <dl className="legend">
@@ -114,11 +119,13 @@ export function Guide({ join, space }: { join: boolean, space?: number }) {
       <p>The registry hosts no files. If the original disappears, recovery needs a reachable mirror or seeder. Eligible revisions can list checked mirrors and hourly seeding reports.</p>
       <p>Verification keeps your files private. Profiles are off by default. Optional BitTorrent seeding can expose your IP to peers.</p>
       <div className="guide-links">
-        <a href="/submit">Submit model</a>
+        <a href="/submit">Add a model</a>
+        <a href="/contribute">Find models that fit your drive</a>
+        <button onClick={() => setView("activity")}>Recent activity</button>
         <a href="/catalog.jsonl" download>Download catalog (JSONL)</a>
         <a href="/agent-setup.txt">Agent setup guide</a>
       </div>
-      <button className="action" onClick={() => switchGuide(true)}>Contribute storage<ArrowRight size={16}/></button>
+      <button className="action" onClick={() => setView("setup")}>Contribute storage<ArrowRight size={16}/></button>
     </>}
   </>;
 }
@@ -315,6 +322,7 @@ export function KeepCopy({ pin, more, spaceGB }: { pin: Model, more: () => void,
     <p>Keep the files on your drive. The registry checks your copy without uploading it.</p>
     {!origin ? <p>Open the registry over HTTPS to get the commands.</p> : <>
       <h3>1. Install the tool</h3>
+      <p>The command is named <code>weight-index</code>.</p>
       <h4>macOS or Linux</h4>
       <CopyValue text={"curl -fsSL " + origin + "/install.sh | sh"} label="shell installer"/>
       <h4>Windows PowerShell</h4>

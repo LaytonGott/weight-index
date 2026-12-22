@@ -1,20 +1,17 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { ArrowLeft } from "lucide-react";
-import { Activity } from "../activity";
 import { ModelList } from "../model-list";
 import { Guide, Modal } from "../panels";
 import { useCatalog } from "../registry";
 import { fittingModels, pickerSpace, storageGB } from "../storage";
-import { TopBar, type Panel } from "../top-bar";
+import { TopBar } from "../top-bar";
 
 const stops = [5, 10, 20, 40, 80];
 
 export default function ContributePage() {
-  const [panel, show] = useState<Panel>();
-  const [input, setInput] = useState("");
-  const search = useRef<HTMLInputElement>(null);
+  const [setup, setSetup] = useState(false);
   const [space, setSpace] = useState("20");
   const [version, refresh] = useState(0);
   const catalog = useCatalog("/api/models?limit=100", version);
@@ -37,13 +34,11 @@ export default function ContributePage() {
   }
 
   return <>
-    <TopBar search={search} input={input} setInput={setInput} show={show} current="contribute"
-      submit={() => { if (input.trim()) location.assign("/?q=" + encodeURIComponent(input.trim())); }}/>
+    <TopBar/>
     <main className="wrap">
-      <div className="heading">
-        <h1>Contribute storage</h1>
-        <a className="back" href="/"><ArrowLeft size={15} aria-hidden="true"/>All models</a>
-      </div>
+      <a className="back" href="/"><ArrowLeft size={15} aria-hidden="true"/>All models</a>
+      <h1>Contribute storage</h1>
+      <p className="intro">Choose how much space you can spare and see which models fit.</p>
       <section className="storage" aria-label="Storage budget">
         <div className="heading">
           <label htmlFor="space">Available space</label>
@@ -71,18 +66,16 @@ export default function ContributePage() {
       <section className="registry matches" id="registry" tabIndex={-1} aria-label="Matching models">
         <div className="heading"><h2>Models that fit</h2><span>Fewest copies first</span></div>
         {!gb ? null : !catalog ? <p role="status" className="empty">Loading models...</p> :
-          !catalog.data ? <div className="empty" role="alert">Could not load the registry.
+          !catalog.data ? <div className="empty" role="alert">Could not load the models.
             <button onClick={() => refresh(v => v + 1)}>Try again</button></div> :
           !models.length ? <p className="empty" role="status">No matches at {gb.toLocaleString("en-US")} GB. Try more space.</p> :
           <ModelList key={gb} models={models} fragment={"#space=" + gb} copySort="ascending"/>}
         <div className="registry-links">
           {!!models.length && <span>Each model fits on its own and is ready to verify.</span>}
-          <button onClick={() => show("join")}>Set up the CLI</button>
+          <button onClick={() => setSetup(true)}>Set up the CLI</button>
         </div>
       </section>
     </main>
-    {panel && <Modal close={() => show(undefined)}>
-      {panel === "activity" ? <Activity/> : <Guide join={panel === "join"} space={gb || undefined}/>}
-    </Modal>}
+    {setup && <Modal close={() => setSetup(false)}><Guide join space={gb || undefined}/></Modal>}
   </>;
 }

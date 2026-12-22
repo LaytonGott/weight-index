@@ -309,6 +309,14 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
         await button("Keep a copy").click();
         await dialog.waitFor();
         assert.equal(await dialog.locator("#panel-title").textContent(),"Keep a copy");
+        // One install command at a time, with a switch for the other system.
+        await button("Windows").click();
+        await button("Copy PowerShell installer").click();
+        assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),"irm "+origin+"/install.ps1 | iex");
+        assert.equal(await button("Copy shell installer").count(),0);
+        await button("Mac or Linux").click();
+        await button("Copy shell installer").click();
+        assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),"curl -fsSL "+origin+"/install.sh | sh");
         await button("Copy keep command").click();
         assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),"weight-index use Example/Shared --registry "+origin);
         for (const bad of ["0","1e5"]) {

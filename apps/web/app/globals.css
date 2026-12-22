@@ -221,14 +221,34 @@ dialog code { font-size:12px; line-height:1.65; white-space:pre-wrap; user-selec
 /* How it works: three steps, one button, one quiet link */
 dialog:has(.steps) { width:min(440px,100% - 32px); }
 .steps { counter-reset:step; display:grid; gap:24px; margin:28px 0 32px; }
-.steps li { counter-increment:step; display:grid; grid-template-columns:28px 1fr; }
-.steps li::before { content:counter(step); grid-row:span 2; color:var(--blue); font-size:16px; line-height:24px; font-weight:600; }
+.steps li { counter-increment:step; display:grid; grid-template-columns:28px minmax(0,1fr); }
+.steps li > * { grid-column:2; }
+.steps li::before { content:counter(step); grid-area:1/1; color:var(--blue); font-size:16px; line-height:24px; font-weight:600; }
 .steps strong { font-size:16px; line-height:24px; letter-spacing:-.01em; }
 .steps span { font-size:15px; line-height:22px; color:var(--ink-2); }
 dialog a.action { height:48px; margin:0; font-size:15px; box-shadow:none; }
 a.action:hover { background:#1b2550; color:white; }
 .steps ~ .more { margin:12px 0 -10px; padding:0; }
 .steps ~ .more > summary { width:max-content; margin:auto; gap:4px; font-size:14px; color:var(--ink-3); }
+.install { display:flex; align-items:center; justify-content:space-between; gap:4px 16px; flex-wrap:wrap; }
+.install > div { display:flex; gap:16px; }
+.install button { font-size:14px; line-height:24px; color:var(--ink-3); }
+.install button[aria-pressed=true] { color:var(--blue); font-weight:500; }
+.install:has(h3) { margin:26px 0 4px; }
+.install h3 { margin:0; }
+.install + span { font-size:15px; line-height:22px; color:var(--ink-2); }
+.install + span + .copy-value { margin-top:12px; }
+
+/* Keep a copy: the same three steps, each with one command that scrolls instead of wrapping */
+dialog:has(.commands) { width:min(608px,100% - 32px); }
+dialog .about { margin:4px 0 0; font-size:15px; }
+.commands { gap:28px; }
+.commands .copy-value { margin-top:12px; padding:8px 6px 8px 16px; border-radius:14px; }
+.commands .copy-value button { align-self:center; }
+.commands code { display:block; padding-right:16px; white-space:pre; overflow-wrap:normal; overflow-x:auto; scrollbar-width:none; mask-image:linear-gradient(90deg,#000 calc(100% - 16px),transparent); }
+.commands .budget { margin:12px 0 0; font-size:15px; }
+.commands .budget input { width:7ch; box-sizing:content-box; padding:5px 12px; text-align:center; }
+.commands ~ .secondary { margin:0 auto -10px; font-size:14px; color:var(--ink-3); }
 .steps ~ .more .guide-links { justify-content:center; margin:0 0 14px; }
 
 .event { padding:14px 0; border-top:1px solid var(--rule); }

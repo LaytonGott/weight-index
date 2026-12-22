@@ -48,6 +48,23 @@ export function registryOrigin() {
     ? origin : null;
 }
 
+// One install command, for the visitor's own system first.
+function Install({ origin, title }: { origin: string, title: ReactNode }) {
+  const [windows, setWindows] = useState(() => navigator.userAgent.includes("Windows"));
+  return <>
+    <div className="install">
+      {title}
+      <div role="group" aria-label="Your computer">
+        <button aria-pressed={windows} onClick={() => setWindows(true)}>Windows</button>
+        <button aria-pressed={!windows} onClick={() => setWindows(false)}>Mac or Linux</button>
+      </div>
+    </div>
+    <span>{windows ? "Paste this into PowerShell." : "Paste this into a terminal, then open a new one."}</span>
+    {windows ? <CopyValue key="windows" text={"irm " + origin + "/install.ps1 | iex"} label="PowerShell installer"/>
+      : <CopyValue key="shell" text={"curl -fsSL " + origin + "/install.sh | sh"} label="shell installer"/>}
+  </>;
+}
+
 function Setup({ space = 50 }: { space?: number }) {
   const origin = registryOrigin();
   const [input, setInput] = useState(String(space));
@@ -55,14 +72,8 @@ function Setup({ space = 50 }: { space?: number }) {
   const valid = budget > 0n;
   return <>
     <p>Keep a model on your own disk. The CLI sends signed proofs without uploading your files. Seeding is optional.</p>
-    <h3>1. Set up the command line</h3>
-    <p>Review the installer first. It verifies the release checksum. Open a new terminal after installation.</p>
-    {origin && <>
-      <h4>macOS or Linux</h4>
-      <CopyValue text={"curl -fsSL "+origin+"/install.sh | sh"} label="shell installer"/>
-      <h4>Windows PowerShell</h4>
-      <CopyValue text={"Invoke-RestMethod "+origin+"/install.ps1 | Invoke-Expression"} label="PowerShell installer"/>
-    </>}
+    {origin ? <Install origin={origin} title={<h3>1. Install the tool</h3>}/> : <h3>1. Install the tool</h3>}
+    <p>Review the installer first. It verifies the release checksum.</p>
     <h3>2. Create a private key once</h3>
     <p>Skip this if you have a key. Keep a private backup. Lost keys cannot be recovered.</p>
     <CopyValue text="weight-index init" label="key command"/>
@@ -314,34 +325,28 @@ export function KeepCopy({ pin, more, spaceGB }: { pin: Model, more: () => void,
   const origin = registryOrigin();
   const { space, setSpace, minimum, budget, valid } = useBudget(pin, spaceGB);
   return <>
-    <div className="model-title">
-      <Publisher repo={pin.repo}/>
-      <div>
-        <h2 tabIndex={-1} id="panel-title">Keep a copy</h2>
-        <p><bdi>{pin.title}</bdi> &middot; {bytes(pin.total_bytes)}</p>
-      </div>
-    </div>
-    <p>Keep the files on your drive. The registry checks your copy without uploading it.</p>
-    {!origin ? <p>Open the registry over HTTPS to get the commands.</p> : <>
-      <h3>1. Install the tool</h3>
-      <p>The command is named <code>weight-index</code>.</p>
-      <h4>macOS or Linux</h4>
-      <CopyValue text={"curl -fsSL " + origin + "/install.sh | sh"} label="shell installer"/>
-      <h4>Windows PowerShell</h4>
-      <CopyValue text={"Invoke-RestMethod " + origin + "/install.ps1 | Invoke-Expression"} label="PowerShell installer"/>
-      <h3>2. Set up once</h3>
-      <p>Makes your private key and says how much space you offer. Already set up? Skip this.</p>
-      <label className="budget">Space to offer <input inputMode="numeric" value={space} maxLength={7}
-        aria-invalid={!valid} onChange={e => setSpace(e.target.value)}/> GB</label>
-      {valid ? <CopyValue label="setup commands"
-        text={"weight-index init\nweight-index register --registry " + origin + " --bytes " + budget * 1000000000n}/> :
-        <p role="alert">{minimum > 9007199n ? "This model is larger than one node can offer." : "Enter a whole number from " + minimum + " to 9,007,199 GB."}</p>}
-      {pin.files_missing_sha256 || !pin.bank_ready ?
-        <p role="status">Your copy will not count yet. The registry is waiting for checksums or new checks.</p> : <>
-          <h3>3. Keep this model</h3>
-          <p>Check your space, then follow the download and verification steps.</p>
+    <h2 tabIndex={-1} id="panel-title">Keep a copy</h2>
+    <p className="about"><bdi>{pin.title}</bdi> &middot; {bytes(pin.total_bytes)}</p>
+    {!origin ? <p>Open this page over HTTPS to get the commands.</p> : <>
+      <ol className="steps commands">
+        <li><Install origin={origin} title={<strong>Install the tool</strong>}/></li>
+        <li>
+          <strong>Set up once</strong>
+          <span>Skip this if you already have a key.</span>
+          <label className="budget">Space to offer <input inputMode="numeric" value={space} maxLength={7}
+            aria-invalid={!valid} onChange={e => setSpace(e.target.value)}/> GB</label>
+          {valid ? <CopyValue label="setup commands"
+            text={"weight-index init\nweight-index register --registry " + origin + " --bytes " + budget * 1000000000n}/> :
+            <p role="alert">{minimum > 9007199n ? "This model is larger than one node can offer." : "Enter a whole number from " + minimum + " to 9,007,199 GB."}</p>}
+        </li>
+        {pin.bank_ready && !pin.files_missing_sha256 && <li>
+          <strong>Get this model</strong>
+          <span>Shows the download and check commands.</span>
           <CopyValue label="keep command" text={"weight-index use " + pin.repo + " --registry " + origin}/>
-        </>}
+        </li>}
+      </ol>
+      {(!pin.bank_ready || !!pin.files_missing_sha256) &&
+        <p role="status">Your copy will not count yet. We are waiting for checksums or new checks.</p>}
     </>}
     <button className="secondary" onClick={more}>All steps and files <ChevronRight size={15} aria-hidden="true"/></button>
   </>;

@@ -1,5 +1,6 @@
 use crate::{
     client::{INVALID, Registry, Result},
+    local::stamp,
     node::confirm,
     swarm::{self, Network, Swarm},
 };
@@ -416,6 +417,26 @@ fn have(root: &Path, file: &ManifestFile) -> Result<bool> {
     }
     Err("Existing file differs. Use a dedicated output folder.")
 }
+/// The private folder for unfinished files. The torrent engine follows links and
+/// opens every listed file, so refuse any link already waiting at one of its paths.
+fn staging(root: &Path, manifest: &[ManifestFile]) -> io::Result<PathBuf> {
+    let staging = root.join(".weight-index-swarm");
+    if let Err(e) = fs::create_dir(&staging)
+        && e.kind() != io::ErrorKind::AlreadyExists
+    {
+        return Err(e);
+    }
+    if !staging.symlink_metadata()?.is_dir() || staging.canonicalize()? != staging {
+        return Err(io::Error::other("unsafe directory"));
+    }
+    for file in manifest {
+        let path = target(&staging, file)?;
+        if regular(&path)? {
+            stamp(&File::open(&path)?)?;
+        }
+    }
+    Ok(staging)
+}
 /// Fetch what is missing from people sharing it. Files leave the staging folder
 /// only after their SHA-256 matches. Unfinished pieces stay there for next time.
 fn from_people(
@@ -439,13 +460,7 @@ fn from_people(
     if wanted.iter().all(|f| swarm::optional(f)) {
         return Ok(());
     }
-    let staging = root.join(".weight-index-swarm");
-    let _ = fs::create_dir(&staging);
-    if !staging.symlink_metadata().is_ok_and(|m| m.is_dir())
-        || staging.canonicalize().ok().as_ref() != Some(&staging)
-    {
-        return Err("Unsafe output directory.");
-    }
+    let staging = staging(root, manifest).map_err(|_| "Unsafe output directory.")?;
     let got = swarm::download(magnet, &staging, manifest, &wanted, network)?;
     println!("Checking every file...");
     for file in wanted.iter().filter(|f| got.contains(&f.path)) {
@@ -663,6 +678,45 @@ mod tests {
         assert!(!matches("*Q4_K_M*", "model-Q8_0.gguf"));
         assert!(!matches("model", "models"));
         assert!(matches("a?c", "abc"));
+    }
+    #[test]
+    fn staging_refuses_links_planted_at_any_listed_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let victim = root.join("victim");
+        fs::write(&victim, b"keep me").unwrap();
+        let files: Vec<_> = ["part/weights", "config"]
+            .into_iter()
+            .map(|path| ManifestFile {
+                file_id: "abc".into(),
+                path: path.into(),
+                size_bytes: 7,
+                sha256: None,
+            })
+            .collect();
+        let folder = staging(&root, &files).unwrap();
+        // An unfinished file from an earlier run is fine.
+        fs::write(folder.join("config"), b"half").unwrap();
+        assert!(staging(&root, &files).is_ok());
+        let planted = folder.join("part").join("weights");
+        fs::hard_link(&victim, &planted).unwrap();
+        assert!(staging(&root, &files).is_err());
+        fs::remove_file(&planted).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            symlink(&victim, &planted).unwrap();
+            assert!(staging(&root, &files).is_err());
+            fs::remove_file(&planted).unwrap();
+            fs::remove_dir(folder.join("part")).unwrap();
+            symlink(&root, folder.join("part")).unwrap();
+            assert!(staging(&root, &files).is_err());
+            fs::remove_file(folder.join("part")).unwrap();
+            fs::remove_dir_all(&folder).unwrap();
+            symlink(&root, &folder).unwrap();
+            assert!(staging(&root, &files).is_err());
+        }
+        assert_eq!(fs::read(&victim).unwrap(), b"keep me");
     }
     #[test]
     fn resume_requires_correct_range_and_pinned_hash() {

@@ -113,7 +113,7 @@ Publishing links a random ID to the repositories you verify and the UTC dates of
 
 ## Download from people, and share
 
-Models that people share show **Download** and **Share** on their page. Both open the model in your own torrent app. Torrent apps also share what they download until you remove it. Other people, a public tracker and a public lookup network can see your IP address.
+Models that people share show **Download** and **Share** on their page. Both open the model in your own torrent app. Torrent apps also share what they download until you remove it. Other people, public trackers and a public lookup network can see your IP address.
 
 Some licenses have conditions. The page shows the main limits and the full text, and the button says **Agree and download**. No account is needed and nobody records who agreed. The tool does not download these models yet.
 

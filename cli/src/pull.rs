@@ -513,7 +513,7 @@ pub fn share(o: Share) -> Result<()> {
         .canonicalize()
         .map_err(|_| "Model folder not found. Run pull first, or point to it with --root.")?;
     println!(
-        "Sharing sends {} to other people until you stop it. They, and the public tracker that connects you, can see your IP address.",
+        "Sharing sends {} to other people until you stop it. They, and the public trackers that connect you, can see your IP address.",
         model.hf_repo_id
     );
     if !o.yes && !confirm("Start sharing?") {

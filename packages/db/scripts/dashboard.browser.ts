@@ -565,7 +565,7 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
           await page.unroute("**/api/sharing?*");
         }
         await button("Download").click();
-        await text("Other people, a public tracker and a public lookup network can see your IP address.");
+        await text("Other people, public trackers and a public lookup network can see your IP address.");
         const link = "magnet:?xt=urn:btih:"+"c".repeat(40)+"&xt=urn:btmh:1220"+swarm+
           "&dn=Example__Shared&tr=udp%3A%2F%2Ftracker.example.org%3A6969%2Fannounce";
         assert.equal(await button("Open in torrent app").count(),1);
@@ -581,7 +581,7 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
         await button("Close").click();
         await button("Share").click();
         await page.getByText("Nothing is shared until you open the link.").waitFor();
-        await text("Other people, a public tracker and a public lookup network can see your IP address.");
+        await text("Other people, public trackers and a public lookup network can see your IP address.");
         await dialog.getByText("Example__Shared",{exact:true}).waitFor();
         await page.evaluate(() => navigator.clipboard.writeText("untouched"));
         await button("Copy link").click();

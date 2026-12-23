@@ -344,7 +344,7 @@ export function Details({ pin, spaceGB }: { pin: Model, spaceGB?: number }) {
   </>;
 }
 
-const addressNotice = "Other people, a public tracker and a public lookup network can see your IP address.";
+const addressNotice = "Other people, public trackers and a public lookup network can see your IP address.";
 
 function TorrentApp() {
   return <li>

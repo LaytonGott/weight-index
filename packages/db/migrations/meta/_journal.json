@@ -225,6 +225,13 @@
       "when": 1797964162117,
       "tag": "0031_shared_swarms",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1798002389299,
+      "tag": "0032_license_terms",
+      "breakpoints": true
     }
   ]
 }

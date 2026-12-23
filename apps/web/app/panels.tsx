@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowLeft, Check, ChevronRight, Copy, Download, File, Magnet, X } from "lucide-react";
+import { reviewedLicense, type LicenseText } from "@weight-index/db/licenses";
 import { Activity } from "./activity";
 import { CoverageRing, licenseName, risks } from "./model-ui";
 import { Publisher } from "./marks";
@@ -138,12 +139,13 @@ export function Guide() {
         <button onClick={() => setActivity(true)}>Recent activity</button>
         <a href="/catalog.jsonl" download>Download catalog</a>
         <a href="/agent-setup.txt">Agent guide</a>
+        <a href="/takedown">Request a removal</a>
       </div>
     </details>
   </>;
 }
 
-function Retrieval({ pin, open = false }: { pin: Model, open?: boolean }) {
+function Retrieval({ pin, open = false, agree }: { pin: Model, open?: boolean, agree?: "download" | "share" }) {
   const [status, setStatus] = useState<"idle" | "pending" | "revoked" | "copied" | "opened" | "error">("idle");
   const pending = useRef<AbortController | null>(null);
   useEffect(() => () => pending.current?.abort(), []);
@@ -194,8 +196,8 @@ function Retrieval({ pin, open = false }: { pin: Model, open?: boolean }) {
     <p role="status">No BitTorrent magnet available.</p>
   </section>;
   if (open) return <section className="retrieval open">
-    <button className="action" onClick={launch} disabled={status === "pending"}><Magnet size={16}/>Open in torrent app</button>
-    <button className="secondary" onClick={copy} disabled={status === "pending"}><Copy size={16}/>Copy link</button>
+    <button className="action" onClick={launch} disabled={status === "pending"}><Magnet size={16}/>{agree ? "Agree and " + agree : "Open in torrent app"}</button>
+    <button className="secondary" onClick={copy} disabled={status === "pending"}><Copy size={16}/>{agree ? "Agree and copy link" : "Copy link"}</button>
     {said}
   </section>;
   return <section className="retrieval">
@@ -313,7 +315,8 @@ export function Details({ pin, spaceGB }: { pin: Model, spaceGB?: number }) {
           {pin.mirrors.map(base=><CopyValue key={base} label="mirror URL" text={base}/>)}</> :
           <p>No verified HTTPS mirrors yet. Pull uses the pinned Hugging Face revision.</p>}
         <Retrieval pin={pin}/>
-      </> : <strong className="private-copy">Verification only. Direct mirrors disabled by model license.</strong>}
+      </> : <strong className="private-copy">{pin.terms && pin.shared ? "This model has license terms. Use Download on its page." :
+        "Verification only. Direct mirrors disabled by model license."}</strong>}
       {pin.eligible && <>
       <h3>Download from Hugging Face</h3>
       <p>Check the license and request access if needed. Use the Hugging Face CLI for publisher downloads.</p>
@@ -350,6 +353,40 @@ function TorrentApp() {
   </li>;
 }
 
+// The terms this model really contains: undefined while loading, null if we do not know the text.
+function useTerms(pin: Model) {
+  const [terms, setTerms] = useState<LicenseText | null>();
+  useEffect(() => {
+    if (!pin.terms) return;
+    const controller = new AbortController();
+    readManifest(pin, controller.signal).then(files => setTerms(reviewedLicense(pin.license_name, files) ?? null),
+      () => { if (!controller.signal.aborted) setTerms(null); });
+    return () => controller.abort();
+  }, [pin]);
+  return terms;
+}
+
+// Opens the model in the visitor's own app. With terms, the button is the agreement, so it never
+// shows without them. Nobody signs in and we never learn or store who agreed.
+function OpenStep({ pin, action, children }: { pin: Model, action: "download" | "share", children: ReactNode }) {
+  const terms = useTerms(pin);
+  return <li>
+    <strong>{pin.terms ? "Agree and open the model in it" : "Open the model in it"}</strong>
+    <span>{children}</span>
+    <span className="notice">{addressNotice}</span>
+    {!pin.terms ? <Retrieval pin={pin} open/> : terms === undefined ? <span role="status">Loading the license...</span> :
+      !terms ? <span role="alert">Could not load the license. Close this and try again.</span> : <>
+      <div className="terms">
+        <strong>{terms.title}</strong>
+        <p>Free to use, change and share.</p>
+        {terms.limits.map(limit => <p key={limit}>{limit}</p>)}
+        <a href={terms.copy} target="_blank" rel="noreferrer">Read the full license</a>
+      </div>
+      <Retrieval pin={pin} open agree={action}/>
+    </>}
+  </li>;
+}
+
 // Get the files from people who have them, or from Hugging Face while it still does.
 export function GetModel({ pin, files }: { pin: Model, files: () => void }) {
   const origin = registryOrigin();
@@ -358,14 +395,10 @@ export function GetModel({ pin, files }: { pin: Model, files: () => void }) {
     <p className="about">Get <bdi>{pin.title}</bdi> ({bytes(pin.total_bytes)}) from people who have it. Your torrent app checks every piece.</p>
     <ol className="steps commands">
       <TorrentApp/>
-      <li>
-        <strong>Open the model in it</strong>
-        <span>The app also shares the model until you remove it there.</span>
-        <span className="notice">{addressNotice}</span>
-        <Retrieval pin={pin} open/>
-      </li>
+      <OpenStep pin={pin} action="download">The app also shares the model until you remove it there.</OpenStep>
     </ol>
-    <details className="more other">
+    {/* The released tool only downloads models without extra terms. */}
+    {pin.eligible && <details className="more other">
       <summary>Get it from Hugging Face instead<ChevronRight size={16}/></summary>
       {!origin ? <p>Open this page over HTTPS to get the commands.</p> : <ol className="steps commands">
         <li><Install origin={origin} title={<strong>Install the tool</strong>}/></li>
@@ -376,7 +409,7 @@ export function GetModel({ pin, files }: { pin: Model, files: () => void }) {
         </li>
       </ol>}
       <button className="secondary" onClick={files}>Pick single files <ChevronRight size={15} aria-hidden="true"/></button>
-    </details>
+    </details>}
   </>;
 }
 
@@ -387,12 +420,7 @@ export function ShareModel({ pin }: { pin: Model }) {
     <p className="about">Let other people download <bdi>{pin.title}</bdi> from your computer. Nothing is shared until you open the link.</p>
     <ol className="steps commands">
       <TorrentApp/>
-      <li>
-        <strong>Open the model in it</strong>
-        <span>Already have the files? Put them in a folder named <b>{pin.repo.replace("/", "__")}</b> and save to the folder above it.</span>
-        <span className="notice">{addressNotice}</span>
-        <Retrieval pin={pin} open/>
-      </li>
+      <OpenStep pin={pin} action="share">Already have the files? Put them in a folder named <b>{pin.repo.replace("/", "__")}</b> and save to the folder above it.</OpenStep>
       <li>
         <strong>Leave the app running</strong>
         <span>You share while it runs. To stop, remove the model from the app.</span>

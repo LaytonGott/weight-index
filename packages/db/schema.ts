@@ -152,8 +152,9 @@ export const models = pgTable(
     check("models_current_commit", sql`${t.currentHfCommitSha} ~ '^[0-9a-f]{40}$'`),
     check("models_redistribution_license", sql`NOT ${t.redistributionAllowed} OR (
       ${t.currentHfCommitSha} IS NOT NULL AND ${t.licenseName} IS NOT NULL AND
-      lower(${t.licenseName}) IN ('mit', 'apache-2.0', 'bsd-2-clause', 'bsd-3-clause')
-      AND ${t.licenseType}::text = translate(lower(${t.licenseName}), '-.', '__')
+      CASE WHEN lower(${t.licenseName}) IN ('mit', 'apache-2.0', 'bsd-2-clause', 'bsd-3-clause')
+        THEN ${t.licenseType}::text = translate(lower(${t.licenseName}), '-.', '__')
+        ELSE lower(${t.licenseName}) IN ('modified-mit', 'kimi-k3', 'kimi-k3.1-pro') AND ${t.licenseType}::text = 'unknown' END
     )`),
     check("models_infohash", sql`${t.btV2Infohash} IS NULL OR (
       ${t.redistributionAllowed} AND ${t.btV2Infohash} ~ '^[0-9a-f]{64}$'

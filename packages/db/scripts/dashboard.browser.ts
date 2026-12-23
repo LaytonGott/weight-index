@@ -9,6 +9,7 @@ import { test } from "node:test";
 import { chromium } from "playwright";
 import { catalog, bytes, stats } from "../../../apps/web/app/registry";
 import { fittingModels, storageGB } from "../../../apps/web/app/storage";
+import { reviewedTexts } from "../licenses";
 import { profileSigner } from "./profile-fixture";
 import { buildBank } from "./bank";
 import { parseRevision, saveRevision } from "./huggingface";
@@ -129,6 +130,15 @@ test("browser projection strips links and fails closed on hostile API fields", (
       {magnet:snapshot.magnet.replace(swarm,swarm.toUpperCase())},{magnet:snapshot.magnet+"&tr=forbidden"},{magnet:"javascript:alert(1)"},{active_seeders:undefined}]
       .map(fields => ({...entry,snapshots:[{...snapshot,...fields}]})),
   ]) assert.equal(project(altered).seeders,undefined);
+  // A license with terms is never treated as an open one, and must arrive marked.
+  const terms = {license_type:"unknown",license_name:"kimi-k3"};
+  const marked = {...entry,license_type:"unknown",snapshots:[{...snapshot,...terms,accept_license:true}]};
+  assert.equal(project(marked).seeders,1);
+  assert.equal(project(marked).terms,true);
+  assert.equal(project(marked).eligible,false);
+  assert.equal(project({...marked,snapshots:[{...snapshot,...terms}]}).seeders,undefined);
+  assert.equal(project({...entry,snapshots:[{...snapshot,accept_license:true}]}).seeders,undefined);
+  assert.equal(project({...marked,redistribution_allowed:false}).terms,false);
   const trackers = ["udp://tracker.example.org:6969/announce"], v1 = "c".repeat(40);
   const shared = { bt_v1_infohash:v1, piece_length:8388608, trackers,
     magnet:"magnet:?xt=urn:btih:"+v1+"&xt=urn:btmh:1220"+swarm+"&dn=Org__Sample&tr=udp%3A%2F%2Ftracker.example.org%3A6969%2Fannounce" };
@@ -465,7 +475,7 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
           await capture("guide-"+width);
           await dialog.locator(".more summary").click();
           assert.deepEqual(await dialog.locator(".guide-links a").evaluateAll(links => links.map(link => link.getAttribute("href"))),
-            ["/submit","/catalog.jsonl","/agent-setup.txt"]);
+            ["/submit","/catalog.jsonl","/agent-setup.txt","/takedown"]);
           assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth));
           await button("Close").click();
           await activity();
@@ -769,6 +779,58 @@ test("production dashboard handles proof counts, keyboard, mobile, errors and li
         await page.goto(origin+"/?q=Qwen");
         await model("Qwen2.5-72B, Qwen/Qwen2.5-72B").waitFor();
         assert.equal(await search.inputValue(),"Qwen");
+        // A model with license terms asks for agreement on the button itself.
+        const kimi = reviewedTexts.find(text => text.license==="kimi-k3")!;
+        const licensed = "Example/Kimi-K3";
+        await saveRevision(pg.db,parseRevision({repo:licensed,originCountry:"CN"}, {
+          id:licensed,sha:"b".repeat(40),cardData:{license:"other",license_name:"kimi-k3"},tags:["license:other"],
+          siblings:[{rfilename:"LICENSE",size:3065,blobId:kimi.gitBlobSha1},
+            {rfilename:"model.safetensors",size:1,blobId:"e".repeat(40),lfs:{size:1,sha256:sha(Buffer.from("x"))}}],
+        }));
+        await pg.pool.query("UPDATE models SET bt_v2_infohash=$1 WHERE hf_repo_id=$2",[swarm,licensed]);
+        await pg.pool.query(`UPDATE models SET bt_v1_infohash=$1,bt_piece_length=8388608,
+          bt_trackers='{udp://tracker.example.org:6969/announce}' WHERE hf_repo_id=$2`,["c".repeat(40),licensed]);
+        await page.setViewportSize({width:1280,height:800});
+        await page.goto(origin+"/models/"+licensed);
+        await button("Download").click();
+        // Without a trusted checksum for the license text there is nothing to agree to, so no link.
+        await text("Could not load the license. Close this and try again.");
+        assert.equal(await dialog.getByRole("button",{name:/Agree|torrent app|link/}).count(),0);
+        await button("Close").click();
+        await pg.pool.query(`INSERT INTO file_checksums(file_id,sha256)
+          SELECT f.id,$1 FROM model_files f JOIN model_snapshots s ON s.id=f.snapshot_id JOIN models m ON m.id=s.model_id
+          WHERE m.hf_repo_id=$2 AND f.path='LICENSE'`,[kimi.sha256,licensed]);
+        await button("Download").click();
+        await text("Kimi K3 License");
+        for (const limit of kimi.limits) await text(limit);
+        assert.equal(await button("Agree and download").count(),1);
+        assert.equal(await button("Open in torrent app").count(),0);
+        assert.equal(await dialog.getByText(/weight-index|Hugging Face/).count(),0);
+        const full = dialog.getByRole("link",{name:"Read the full license"});
+        const copied = await page.request.get(origin+await full.getAttribute("href"));
+        assert.equal(sha(await copied.body()),kimi.sha256);
+        await button("Agree and copy link").click();
+        await text("Link copied");
+        assert.match(await page.evaluate(() => navigator.clipboard.readText()),/^magnet:\?xt=urn:btih:c{40}&/);
+        for (const width of [1280,390,320]) {
+          await page.setViewportSize({width,height:850});
+          await capture("terms-"+width);
+          assert.ok(await dialog.locator(".panel-body").evaluate(el => el.scrollWidth <= el.clientWidth),`Terms overflow at ${width}px`);
+        }
+        await button("Close").click();
+        await button("Share").click();
+        await button("Agree and share").waitFor();
+        await capture("terms-share");
+        await button("Close").click();
+        await page.getByRole("link",{name:"Request a removal"}).click();
+        await page.waitForURL(origin+"/takedown");
+        for (const width of [320,390,1280]) {
+          await page.setViewportSize({width,height:850});
+          await capture("takedown-"+width);
+          assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),`Takedown overflow at ${width}px`);
+        }
+        assert.equal(await page.getByRole("link",{name:"Start a request"}).getAttribute("href"),
+          "https://github.com/LaytonGott/weight-index/issues/new?template=takedown.yml");
         assert.deepEqual(problems,[]);
         const form=await browser.newPage();
         form.setDefaultTimeout(10000);

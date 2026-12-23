@@ -3,6 +3,7 @@ import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
 import { z } from "zod";
 import { modelFiles, models, modelSnapshots, type Model } from "../schema";
 import { parse } from "yaml";
+import { reviewedLicense, sharingPolicy } from "../licenses";
 import seed from "./models.json";
 
 const repoId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]*\/[A-Za-z0-9][A-Za-z0-9._-]*$/);
@@ -68,11 +69,14 @@ export function parseRevision(entry: typeof seeds[number], payload: unknown) {
   const name = names.success ? names.data.join(",") || null : null;
   const custom = license.safeParse(data.cardData?.license_name);
   const licenseName = name === "other" && custom.success ? custom.data : name;
+  const licenseType = licenses.get(licenseName?.toLowerCase() ?? "") ?? "unknown" as const;
   // A custom display name (e.g. "other" named "MIT") cannot authorize sharing.
+  // A license with terms also needs its exact reviewed text among the files.
   const id = name?.toLowerCase() ?? "";
-  const redistributionAllowed = permissive.has(id)
+  const redistributionAllowed = (permissive.has(id)
+      ? data.cardData?.license_name == null || (custom.success && custom.data.toLowerCase() === id)
+      : sharingPolicy(licenseType, licenseName) === "terms" && !!reviewedLicense(licenseName, files))
     && tags.every(tag => tag.toLowerCase() === id)
-    && (data.cardData?.license_name == null || (custom.success && custom.data.toLowerCase() === id))
     && (data.gated === undefined || data.gated === false);
   const [publisher, displayName] = data.id.split("/");
   if (!publisher || !displayName) throw new Error("Invalid repository");
@@ -91,7 +95,7 @@ export function parseRevision(entry: typeof seeds[number], payload: unknown) {
       format,variantType,vramGbEstimate:size?Math.ceil(size/1e9*1.1)+1:null,downloads:data.downloads??0,
       hfRepoId: data.id, displayName, publisher, originCountry: entry.originCountry || null,
       redistributionAllowed,
-      licenseName, licenseType: licenses.get(licenseName?.toLowerCase() ?? "") ?? "unknown" as const,
+      licenseName, licenseType,
     },
     commit: data.sha,
     files,

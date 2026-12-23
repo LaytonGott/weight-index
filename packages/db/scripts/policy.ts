@@ -100,7 +100,10 @@ export function checkSource(path:string,source:string) {
   // Only the detail panel's pinned publisher link may contain an external origin.
   const networkSource=path==="apps/web/app/panels.tsx"
     ? source.replace('return "https://huggingface.co/"+pin.repo+"/resolve/"+pin.hf_commit_sha+', 'return pinnedPath+')
-    : source;
+    // The removal page may open one form on this project's own repository.
+    : path==="apps/web/app/takedown/page.tsx"
+      ? source.replace('const form = "https://github.com/LaytonGott/weight-index/issues/new?template=takedown.yml";', "")
+      : source;
   if (/node:(?:fs|http|https|net|dgram|child_process)|\b(?:redirect|createReadStream|sendFile|WebSocket)\s*\(|https?:\/\//i.test(networkSource)
     || (!client && /\bfetch\s*\(/.test(calls))) throw new Error("Unexpected network or file access");
 }

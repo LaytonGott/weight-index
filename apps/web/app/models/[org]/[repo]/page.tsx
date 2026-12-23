@@ -92,7 +92,7 @@ export default function ModelPage(){
               <dt>Checksums</dt>{pin.files_missing_sha256
                 ?<dd className="pending">{pin.files_missing_sha256} pending</dd>
                 :<dd className="complete">Complete</dd>}
-              {pin.shared?<><dt>Checked copies</dt><dd><button className="inline" onClick={()=>show("copy")}>{copies} of 3</button></dd></>:
+              {pin.shared?<><dt>Checked copies</dt><dd><button className="inline" onClick={()=>show(pin.eligible?"copy":"details")}>{copies} of 3</button></dd></>:
                 pin.seeders!==undefined&&<><dt>Seeders</dt><dd>{pin.seeders.toLocaleString("en-US")}</dd></>}
             </dl>
           </section>
@@ -105,6 +105,7 @@ export default function ModelPage(){
               <span>{bytes(m.total_bytes)}</span>
             </li>)}</ul>
           </section>}
+          <p className="owner">Is this your model? <a href="/takedown">Request a removal</a></p>
         </div>
       </>}
     </main>

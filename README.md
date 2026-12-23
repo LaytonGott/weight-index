@@ -115,6 +115,10 @@ Publishing links a random ID to the repositories you verify and the UTC dates of
 
 Models that people share show **Download** and **Share** on their page. Both open the model in your own torrent app. Torrent apps also share what they download until you remove it. Other people, a public tracker and a public lookup network can see your IP address.
 
+Some licenses have conditions. The page shows the main limits and the full text, and the button says **Agree and download**. No account is needed and nobody records who agreed. The tool does not download these models yet.
+
+Model owners can [request a removal](https://weight-index-sandy.vercel.app/takedown).
+
 `weight-index share` and `pull --torrent` are in the source but not in a release. They still need an independent security review, so do not use them yet.
 
 ## Report an external seed

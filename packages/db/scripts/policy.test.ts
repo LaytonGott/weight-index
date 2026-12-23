@@ -72,6 +72,10 @@ test("source and artifact rules reject forbidden inputs before review",()=>{
   checkSource(panel,read(panel));
   for(const bad of ['fetch(target)','"https://elsewhere.invalid/"','redirect(url)'])
     assert.throws(()=>checkSource(panel,read(panel)+bad),/Unexpected network/);
+  const removal="apps/web/app/takedown/page.tsx";
+  checkSource(removal,read(removal));
+  for(const bad of [read(removal)+'"https://elsewhere.invalid/"',read(removal).replace("LaytonGott","Other"),read(removal)+'fetch(form)'])
+    assert.throws(()=>checkSource(removal,bad),/Unexpected network/);
   const page="apps/web/app/page.tsx";
   assert.throws(()=>checkSource(page,"row.magnet"),/Unreviewed magnet output/);
   assert.throws(()=>checkSource(page,'"use server"'),/Unreviewed server action/);

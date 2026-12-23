@@ -258,6 +258,10 @@ dialog .steps .notice { margin-top:8px; font-size:13px; line-height:20px; color:
 .retrieval.open { margin:16px 0 0; padding:0; border:0; display:flex; flex-wrap:wrap; align-items:center; gap:4px 20px; }
 .retrieval.open .action { height:48px; margin:0; font-size:15px; box-shadow:none; }
 .retrieval.open span { flex-basis:100%; }
+.terms { margin-top:16px; padding:14px 18px 16px; border-radius:18px; background:#f3f5fa; font-size:14px; line-height:21px; color:var(--ink-2); }
+.terms p { margin-top:6px; }
+.terms a { display:inline-block; margin-top:10px; color:var(--blue); font-weight:500; }
+.terms a:hover { text-decoration:underline; }
 .other .steps { margin:20px 0 16px; }
 .other > .secondary { margin:0 auto 14px; font-size:14px; color:var(--ink-3); }
 .steps ~ .more .guide-links { justify-content:center; margin:0 0 14px; }
@@ -380,6 +384,13 @@ dialog a.download { display:block; font-size:14px; margin:10px 0; overflow-wrap:
 .submit input { display:block; width:100%; height:52px; margin:8px 0 16px; border:0; padding:0 20px; font-size:16px; color:var(--ink); background:#fff; box-shadow:inset 0 0 0 1px var(--line),0 1px 2px #1a2a5a0d; }
 .submit [role=status] { min-height:24px; font-size:15px; }
 .submit small { font-size:14px; color:var(--ink-3); }
+.takedown { max-width:640px; }
+.discovery.takedown a.action { color:white; }
+.takedown .steps { margin:0 0 36px; }
+.takedown small { display:block; margin-top:20px; line-height:21px; }
+.takedown small + small { margin-top:6px; }
+.owner { grid-column:1 / -1; text-align:center; font-size:14px; color:var(--ink-3); }
+.owner a { color:var(--blue); font-weight:500; }
 
 /* Show all files: one clean row per file. */
 .file-list { margin-top:18px; border-top:1px solid var(--line); }

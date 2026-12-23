@@ -1,3 +1,4 @@
+import { sharingPolicy } from "./licenses";
 import type { Model, ModelSnapshot } from "./schema";
 
 /** The only public projection of swarm metadata. Never spread raw rows into JSON. */
@@ -19,14 +20,15 @@ function publicSwarm(model: Policy, hash: string) {
 
 export function publicRetrieval(model: Policy, snapshot: Revision, liveCount: number, mirrors?:string[]) {
   const hash = model.btV2Infohash;
+  const policy = sharingPolicy(model.licenseType, model.licenseName);
   if (!Number.isSafeInteger(liveCount) || liveCount < 0 || model.redistributionAllowed !== true || !snapshot.sealedAt ||
       snapshot.modelId !== model.id || snapshot.hfCommitSha !== model.currentHfCommitSha ||
-      snapshot.licenseType !== model.licenseType || snapshot.licenseName !== model.licenseName ||
-      !["mit","apache-2.0","bsd-2-clause","bsd-3-clause"].includes(model.licenseName?.toLowerCase()??"") ||
-      model.licenseType!==model.licenseName?.toLowerCase().replace(/[-.]/g,"_")) {
+      snapshot.licenseType !== model.licenseType || snapshot.licenseName !== model.licenseName || !policy) {
     return {};
   }
-  const sources:{mirrors?:string[], active_seeders?:number}=mirrors ? {mirrors} : {};
+  // Clients must show the model's LICENSE and get agreement before using the link.
+  const sources:{mirrors?:string[], active_seeders?:number, accept_license?:true}=
+    policy==="terms" ? {accept_license:true} : mirrors ? {mirrors} : {};
   if (!hash || !/^[0-9a-f]{64}$/.test(hash)) return sources;
   return {
     ...sources,

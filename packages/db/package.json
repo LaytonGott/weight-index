@@ -13,6 +13,7 @@
     "./seeding": "./seeding.ts",
     "./sharing": "./sharing.ts",
     "./catalog": "./catalog.ts",
+    "./licenses": "./licenses.ts",
     "./challenges": "./challenges.ts",
     ".": "./schema.ts",
     "./proof": "./proof.ts",

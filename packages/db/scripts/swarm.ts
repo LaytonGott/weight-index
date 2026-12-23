@@ -3,7 +3,8 @@ import { constants } from "node:fs";
 import { lstat, open, realpath } from "node:fs/promises";
 import { eq, sql } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
-import { fileChecksums, modelFiles } from "../schema";
+import { reviewedLicense, sharingPolicy } from "../licenses";
+import { fileChecksums, modelFiles, modelSnapshots } from "../schema";
 import { manifestParts, scan } from "./bank";
 import { LEFT_OUT, FileTree, dict, encode, hybridInfo, readMetainfo, sha, str, type Branch } from "./torrent";
 
@@ -47,6 +48,12 @@ async function originals(db:NodePgDatabase,id:string,directory:string,path:strin
     .leftJoin(fileChecksums,eq(fileChecksums.fileId,modelFiles.id))
     .where(eq(modelFiles.snapshotId,id)).limit(10001);
   if (!files.length || files.length>10000) throw new Error("Invalid file count");
+  const [terms]=await db.select({type:modelSnapshots.licenseType,name:modelSnapshots.licenseName})
+    .from(modelSnapshots).where(eq(modelSnapshots.id,id));
+  // Check again from the sealed files. The importer decided earlier, maybe with an older list.
+  if (sharingPolicy(terms?.type,terms?.name)!=="open" &&
+    !reviewedLicense(terms?.name,files.map(({file,extra})=>({...file,sha256:file.sha256??extra}))))
+    throw new Error("Unreviewed license");
   return {repo,root,supplied,files};
 }
 

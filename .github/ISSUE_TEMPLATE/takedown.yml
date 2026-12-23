@@ -1,0 +1,34 @@
+name: Request a removal
+description: Ask us to stop listing a model you own the rights to
+title: "Removal: "
+body:
+  - type: markdown
+    attributes:
+      value: This request is public. Do not include private details, contracts or contact information.
+  - type: input
+    id: model
+    attributes:
+      label: Link to the model on our site
+    validations:
+      required: true
+  - type: textarea
+    id: rights
+    attributes:
+      label: What do you own, and why should it come down?
+      description: For example, the license does not let people share copies, or the listing shows the wrong license.
+    validations:
+      required: true
+  - type: textarea
+    id: proof
+    attributes:
+      label: Public proof that you own it or can act for the owner
+      description: For example, a link to your organization's page or a post from its account.
+    validations:
+      required: true
+  - type: checkboxes
+    id: accurate
+    attributes:
+      label: Before you send
+      options:
+        - label: I believe this request is accurate and I am allowed to make it.
+          required: true

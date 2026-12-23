@@ -17,7 +17,7 @@ use std::{
 };
 use weight_index::{
     catalog::{ManifestFile, valid_hex},
-    torrent::{self, LEFT_OUT},
+    torrent::{self, LEFT_OUT, Layout},
 };
 
 /// How the registry describes a shared model. Nothing here is trusted: every
@@ -25,6 +25,8 @@ use weight_index::{
 #[derive(Deserialize)]
 pub struct Swarm {
     pub bt_v1_infohash: String,
+    /// The torrent's own name. An older registry sends none and means the plain one.
+    pub name: Option<String>,
     pub piece_length: u64,
     pub trackers: Vec<String>,
     pub magnet: String,
@@ -44,12 +46,27 @@ fn valid_tracker(raw: &str) -> bool {
 }
 
 impl Swarm {
+    fn layout<'a>(&self, repo: &str, commit: &'a str) -> Result<Layout<'a>> {
+        let Some(name) = &self.name else {
+            return Ok(Layout::Plain);
+        };
+        [Layout::Plain, Layout::OpenFace(commit)]
+            .into_iter()
+            .find(|layout| layout.name(repo) == *name)
+            .ok_or("This model's torrent was made in a way this version does not know yet.")
+    }
+
+    /// Whether a complete download may lack this file, because the torrent never had it.
+    pub fn optional(&self, repo: &str, commit: &str, file: &ManifestFile) -> bool {
+        file.path == LEFT_OUT && self.layout(repo, commit) == Ok(Layout::Plain)
+    }
+
     /// The magnet, only if it is exactly what the other fields describe.
-    pub fn magnet(&self, repo: &str, v2: &str) -> Result<&str> {
+    pub fn magnet(&self, repo: &str, commit: &str, v2: &str) -> Result<&str> {
         let mut expected = format!(
             "magnet:?xt=urn:btih:{}&xt=urn:btmh:1220{v2}&dn={}",
             self.bt_v1_infohash,
-            repo.replace('/', "__")
+            self.layout(repo, commit)?.name(repo)
         );
         for tracker in &self.trackers {
             expected.push_str("&tr=");
@@ -295,12 +312,14 @@ impl TorrentStorage for ReadOnly {
 pub fn prepare(
     swarm: &Swarm,
     repo: &str,
+    commit: &str,
     v2: &str,
     root: &Path,
     manifest: &[ManifestFile],
 ) -> Result<Vec<u8>> {
-    swarm.magnet(repo, v2)?;
-    let info = torrent::info(repo, swarm.piece_length, manifest, |f| {
+    swarm.magnet(repo, commit, v2)?;
+    let layout = swarm.layout(repo, commit)?;
+    let info = torrent::info(repo, layout, swarm.piece_length, manifest, |f| {
         let path = root.join(&f.path);
         if path.canonicalize()? != path {
             return Err(std::io::Error::other("linked file"));
@@ -400,16 +419,13 @@ pub fn share(
     })
 }
 
-/// Files a complete download may lack, because no shared torrent includes them.
-pub fn optional(file: &ManifestFile) -> bool {
-    file.path == LEFT_OUT
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use sha2::{Digest, Sha256};
     use std::{fs, sync::mpsc};
+
+    const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
 
     fn entry(n: usize, path: &str, data: &[u8]) -> ManifestFile {
         ManifestFile {
@@ -422,11 +438,13 @@ mod tests {
 
     fn model(root: &Path) -> Vec<ManifestFile> {
         let big: Vec<u8> = (0..2_500_000u32).map(|i| (i % 251) as u8).collect();
-        fs::create_dir(root.join("part")).unwrap();
+        fs::create_dir_all(root.join("part")).unwrap();
         let mut files = Vec::new();
         for (path, data) in [
             ("part/weights.bin", big.as_slice()),
+            // Two files of one size leave two gaps with one name.
             ("config.json", b"{}"),
+            ("same.json", b"[]"),
             ("empty", b""),
             (LEFT_OUT, b"* -text"),
         ] {
@@ -436,18 +454,20 @@ mod tests {
         files
     }
 
-    fn describe(root: &Path, files: &[ManifestFile]) -> (Swarm, String) {
-        let info = torrent::info("org/demo", 1 << 20, files, |f| {
+    fn describe(root: &Path, files: &[ManifestFile], layout: Layout) -> (Swarm, String) {
+        let info = torrent::info("org/demo", layout, 1 << 20, files, |f| {
             File::open(root.join(&f.path))
         })
         .unwrap();
         let (v1, v2) = torrent::hashes(&info);
         let tracker = "udp://tracker.example:6969/announce";
         let magnet = format!(
-            "magnet:?xt=urn:btih:{v1}&xt=urn:btmh:1220{v2}&dn=org__demo&tr=udp%3A%2F%2Ftracker.example%3A6969%2Fannounce"
+            "magnet:?xt=urn:btih:{v1}&xt=urn:btmh:1220{v2}&dn={}&tr=udp%3A%2F%2Ftracker.example%3A6969%2Fannounce",
+            layout.name("org/demo")
         );
         let swarm = Swarm {
             bt_v1_infohash: v1,
+            name: Some(layout.name("org/demo")),
             piece_length: 1 << 20,
             trackers: vec![tracker.into()],
             magnet,
@@ -458,10 +478,24 @@ mod tests {
     #[test]
     fn rejects_magnets_the_registry_fields_do_not_describe() {
         let dir = tempfile::tempdir().unwrap();
-        let (good, v2) = describe(dir.path(), &model(dir.path()));
-        assert!(good.magnet("org/demo", &v2).is_ok());
-        assert!(good.magnet("org/other", &v2).is_err());
-        assert!(good.magnet("org/demo", &"0".repeat(64)).is_err());
+        let (good, v2) = describe(dir.path(), &model(dir.path()), Layout::Plain);
+        assert!(good.magnet("org/demo", COMMIT, &v2).is_ok());
+        // A registry from before names existed describes the plain one.
+        let old = Swarm {
+            name: None,
+            bt_v1_infohash: good.bt_v1_infohash.clone(),
+            piece_length: good.piece_length,
+            trackers: good.trackers.clone(),
+            magnet: good.magnet.clone(),
+        };
+        assert!(old.magnet("org/demo", COMMIT, &v2).is_ok());
+        let (openface, hash) = describe(dir.path(), &model(dir.path()), Layout::OpenFace(COMMIT));
+        assert_eq!(openface.name.as_deref(), Some("org--demo@0123456789ab"));
+        assert!(openface.magnet("org/demo", COMMIT, &hash).is_ok());
+        // The name must carry this exact revision.
+        assert!(openface.magnet("org/demo", &"f".repeat(40), &hash).is_err());
+        assert!(good.magnet("org/other", COMMIT, &v2).is_err());
+        assert!(good.magnet("org/demo", COMMIT, &"0".repeat(64)).is_err());
         for (magnet, trackers) in [
             (
                 good.magnet.clone() + "&x.pe=10.0.0.1:1",
@@ -472,11 +506,12 @@ mod tests {
         ] {
             let bad = Swarm {
                 bt_v1_infohash: good.bt_v1_infohash.clone(),
+                name: good.name.clone(),
                 piece_length: good.piece_length,
                 magnet,
                 trackers,
             };
-            assert!(bad.magnet("org/demo", &v2).is_err());
+            assert!(bad.magnet("org/demo", COMMIT, &v2).is_err());
         }
         for bad in [
             "udp://a/announce?x=1",
@@ -493,20 +528,25 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().canonicalize().unwrap();
         let files = model(&root);
-        let (swarm, v2) = describe(&root, &files);
-        assert!(prepare(&swarm, "org/demo", &v2, &root, &files).is_ok());
-        assert!(prepare(&swarm, "org/demo", &"0".repeat(64), &root, &files).is_err());
+        let (swarm, v2) = describe(&root, &files, Layout::Plain);
+        assert!(prepare(&swarm, "org/demo", COMMIT, &v2, &root, &files).is_ok());
+        assert!(prepare(&swarm, "org/demo", COMMIT, &"0".repeat(64), &root, &files).is_err());
         fs::write(root.join("config.json"), b"[]").unwrap();
-        assert!(prepare(&swarm, "org/demo", &v2, &root, &files).is_err());
+        assert!(prepare(&swarm, "org/demo", COMMIT, &v2, &root, &files).is_err());
     }
 
     #[test]
     fn one_person_shares_and_another_downloads_the_exact_files() {
+        exchange(Layout::Plain);
+        exchange(Layout::OpenFace(COMMIT));
+    }
+
+    fn exchange(layout: Layout) {
         let (from, to) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let root = from.path().canonicalize().unwrap();
         let files = model(&root);
-        let (swarm, v2) = describe(&root, &files);
-        let metainfo = prepare(&swarm, "org/demo", &v2, &root, &files).unwrap();
+        let (swarm, v2) = describe(&root, &files, layout);
+        let metainfo = prepare(&swarm, "org/demo", COMMIT, &v2, &root, &files).unwrap();
         let (ready, address) = mpsc::channel();
         let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
         let sharing = std::thread::spawn(move || {
@@ -537,8 +577,14 @@ mod tests {
         );
         let wanted: Vec<_> = files.iter().collect();
         let got = download(&swarm.magnet, to.path(), &files, &wanted, &network).unwrap();
-        assert_eq!(got.len(), 3);
-        for file in files.iter().filter(|f| !optional(f)) {
+        let left_out = layout == Layout::Plain;
+        assert_eq!(got.len(), files.len() - usize::from(left_out));
+        let missing = |f: &ManifestFile| swarm.optional("org/demo", COMMIT, f);
+        assert_eq!(
+            files.iter().filter(|f| missing(f)).count(),
+            usize::from(left_out)
+        );
+        for file in files.iter().filter(|f| !missing(f)) {
             assert_eq!(
                 hex::encode(Sha256::digest(
                     fs::read(to.path().join(&file.path)).unwrap()
@@ -546,7 +592,7 @@ mod tests {
                 *file.sha256.as_ref().unwrap()
             );
         }
-        assert!(!to.path().join(LEFT_OUT).exists());
+        assert_eq!(to.path().join(LEFT_OUT).exists(), !left_out);
         stop.send(()).unwrap();
         assert!(sharing.join().unwrap().unwrap() >= 2_500_000);
     }

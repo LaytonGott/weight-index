@@ -141,6 +141,8 @@ export const models = pgTable(
     btV1Infohash: text("bt_v1_infohash"),
     btPieceLength: integer("bt_piece_length"),
     btTrackers: text("bt_trackers").array(),
+    /** How the shared torrent was made. NULL is the plain convention. See torrent-name.ts. */
+    btLayout: text("bt_layout"),
     activeSeeders: integer("active_seeders").notNull().default(0),
     parameterCount: bigint("parameter_count", { mode: "number" }),
     createdAt: createdAt(),
@@ -166,6 +168,7 @@ export const models = pgTable(
       AND cardinality(${t.btTrackers}) <= 4 AND array_position(${t.btTrackers}, NULL) IS NULL
       AND array_to_string(${t.btTrackers}, ' ') ~ '^((udp|https?)://([a-z0-9-]{1,63}[.])+[a-z]{2,63}(:[0-9]{1,5})?/announce( |$))*$'
     )`),
+    check("models_layout", sql`${t.btLayout} IS NULL OR (${t.btLayout} = 'openface' AND ${t.btV1Infohash} IS NOT NULL)`),
     check("models_seeders", sql`${t.activeSeeders} >= 0 AND
       (${t.activeSeeders} = 0 OR ${t.btV2Infohash} IS NOT NULL)`),
     check(

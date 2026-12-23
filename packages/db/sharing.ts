@@ -7,16 +7,16 @@ const row = z.object({ hash:z.string().regex(/^[0-9a-f]{40}$/), trackers:z.array
 
 // The only hosts this server may contact for a count. A public-looking name can
 // point at a private address, so a published tracker is not enough on its own.
-const COUNTED = new Set(["tracker.pirateface.co:6969"]);
-export function canCount(tracker: string) {
-  const url = URL.parse(tracker);
-  return !!url && /^https?:$/.test(url.protocol) && url.pathname === "/announce" && !url.username && !url.password &&
-    !url.search && !url.hash && COUNTED.has(url.host);
-}
+// Each published address maps to that tracker's totals page, which some offer only over HTTP.
+const COUNTED = new Map([
+  ["http://tracker.pirateface.co:6969/announce","http://tracker.pirateface.co:6969/scrape"],
+  ["udp://tracker.opentrackr.org:1337/announce","http://tracker.opentrackr.org:1337/scrape"],
+]);
 
 /** The tracker's own totals page. Asking for it does not join the swarm. */
 export function countUrl(tracker: string, hash: string) {
-  return tracker.replace(/announce$/,"scrape") + "?info_hash=" + hash.replace(/../g,"%$&");
+  const page = COUNTED.get(tracker);
+  return page ? page + "?info_hash=" + hash.replace(/../g,"%$&") : null;
 }
 
 /** Full copies the tracker can see right now. The reply holds totals only, never addresses. */
@@ -28,9 +28,10 @@ export function readCount(reply: Uint8Array, hash: string) {
 }
 
 export async function count(tracker: string, hash: string) {
-  if (!canCount(tracker)) return null;
+  const page = countUrl(tracker,hash);
+  if (!page) return null;
   try {
-    const reply = await fetch(countUrl(tracker,hash), { redirect:"error", cache:"no-store", signal:AbortSignal.timeout(4000) });
+    const reply = await fetch(page, { redirect:"error", cache:"no-store", signal:AbortSignal.timeout(4000) });
     if (!reply.ok || !reply.body) return null;
     const reader = reply.body.getReader();
     const { value } = await reader.read();
@@ -50,7 +51,7 @@ export async function sharingRead(db: NodePgDatabase, request: Request, ask = co
       AND s.license_type=m.license_type AND s.license_name IS NOT DISTINCT FROM m.license_name`);
   if (!rows[0]) return failure(404,"not_shared");
   const { hash, trackers } = row.parse(rows[0]);
-  const counts = await Promise.all(trackers.filter(t => t.startsWith("http")).map(t => ask(t,hash)));
+  const counts = await Promise.all(trackers.map(t => ask(t,hash)));
   const known = counts.filter(n => n !== null);
   const sharing = known.length ? Math.max(...known) : null;
   return Response.json({ snapshot_id:id, sharing, checked_at:new Date().toISOString() }, { headers:{

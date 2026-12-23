@@ -1,13 +1,14 @@
 import { createHash } from "node:crypto";
+import { openfaceName, plainName } from "../torrent-name";
 
 // Shared pieces of the BEP 52 format. The hybrid layout must stay byte-for-byte
-// identical to cli/src/torrent.rs. Both read fixtures/hybrid.json.
+// identical to cli/src/torrent.rs. Both read fixtures/hybrid.json and fixtures/openface.json.
 const BLOCK = 16 * 1024;
 const zero = Buffer.alloc(32);
 export const sha = (bytes: Buffer) => createHash("sha256").update(bytes).digest();
 const pair = (a: Buffer,b: Buffer) => createHash("sha256").update(a).update(b).digest();
 
-/** Git settings only. Shared torrents leave this one file out. */
+/** Git settings only. Torrents with a plain name leave this one file out. */
 export const LEFT_OUT = ".gitattributes";
 
 // Binary carry, keeping at most one hash per level. A missing leaf is 32
@@ -107,17 +108,24 @@ export class V1Pieces {
     this.consume(Buffer.alloc(size));
     return size;
   }
+  /** Closes the last piece without adding zeros. */
+  end() { if (this.filled) this.next(); }
 }
+
+// The order files are written in: by the bytes of each path component.
+const order = (path:string) => Buffer.from(path.replaceAll("/","\0"));
 
 export type Read = (path:string,consume:(chunk:Buffer)=>void) => Promise<void>;
 
-/** The info dictionary people already share: v1 and v2 together, 8 MiB pieces in most cases. */
-export async function hybridInfo(repo:string,piece:number,files:{path:string,size:number}[],read:Read) {
+/** The info dictionary people already share: v1 and v2 together, 8 MiB pieces in most cases.
+    With a commit it follows the OpenFace 1.0 convention: every file, the revision in the name,
+    and padding only between files. */
+export async function hybridInfo(repo:string,piece:number,files:{path:string,size:number}[],read:Read,commit?:string) {
   if (!Number.isInteger(Math.log2(piece)) || piece<2**20 || piece>2**26) throw new Error("Unsupported piece size");
   type Folder = Map<string,Folder|number>;
   const root:Folder = new Map();
   for (const {path,size} of files) {
-    if (path===LEFT_OUT) continue;
+    if (path===LEFT_OUT && !commit) continue;
     const parts = path.split("/"), name = parts.pop()!;
     let folder = root;
     for (const part of parts) {
@@ -129,6 +137,8 @@ export async function hybridInfo(repo:string,piece:number,files:{path:string,siz
     if (folder.has(name)) throw new Error("File collision");
     folder.set(name,size);
   }
+  const last = files.filter(file=>file.size>0).map(file=>file.path)
+    .sort((a,b)=>Buffer.compare(order(a),order(b))).at(-1);
   const v1 = new V1Pieces(piece);
   const list:Buffer[] = [];
   let count = 0;
@@ -151,15 +161,16 @@ export async function hybridInfo(repo:string,piece:number,files:{path:string,siz
       out.set(name,new Map([["",properties]]));
       entry(child,full);
       count++;
+      if (commit && full.join("/")===last) v1.end();
       const padding = v1.pad();
-      if (padding) entry(padding,[".pad",count+"-"+padding],true);
+      if (padding) entry(padding,[".pad",commit ? String(padding) : count+"-"+padding],true);
     }
     return out;
   }
   const tree = await walk(root,[]);
   return encode(new Map<string,Branch|Buffer>([
     ["file tree",tree],["files",Buffer.concat([Buffer.from("l"),...list,Buffer.from("e")])],
-    ["meta version",Buffer.from("i2e")],["name",str(Buffer.from(repo.replace("/","__")))],
+    ["meta version",Buffer.from("i2e")],["name",str(Buffer.from(commit ? openfaceName(repo,commit) : plainName(repo)))],
     ["piece length",Buffer.from("i"+piece+"e")],["pieces",str(Buffer.concat(v1.pieces))],
   ]));
 }
@@ -167,7 +178,7 @@ export async function hybridInfo(repo:string,piece:number,files:{path:string,siz
 const TRACKER = /^(?:udp|https?):\/\/(?:[a-z0-9-]{1,63}\.)+[a-z]{2,63}(?::[0-9]{1,5})?\/announce$/;
 
 // A small strict reader for files made by others. It returns the exact bytes of
-// the info dictionary, its piece size and the usable tracker addresses.
+// the info dictionary, its name, piece size and the usable tracker addresses.
 export function readMetainfo(data:Buffer) {
   type Value = Buffer | number | Value[] | Map<string,Value>;
   let at = 0, info:Buffer|undefined;
@@ -205,8 +216,9 @@ export function readMetainfo(data:Buffer) {
   const top = value(0);
   const parsed = top instanceof Map ? top.get("info") : undefined;
   const piece = parsed instanceof Map ? parsed.get("piece length") : undefined;
-  if (!(top instanceof Map) || at!==data.length || !info || typeof piece!=="number") throw bad();
+  const name = parsed instanceof Map ? parsed.get("name") : undefined;
+  if (!(top instanceof Map) || at!==data.length || !info || typeof piece!=="number" || !Buffer.isBuffer(name)) throw bad();
   const urls = [top.get("announce"),top.get("announce-list")].flat(2)
     .filter(url=>Buffer.isBuffer(url)).map(url=>url.toString("latin1")).filter(url=>TRACKER.test(url));
-  return {info,piece,trackers:Array.from(new Set(urls)).slice(0,4)};
+  return {info,name:name.toString(),piece,trackers:Array.from(new Set(urls)).slice(0,4)};
 }

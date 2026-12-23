@@ -450,14 +450,17 @@ fn from_people(
     let (Some(swarm), Some(hash)) = (&p.swarm, &p.bt_v2_infohash) else {
         return Err("Nobody is known to be sharing this model yet.");
     };
-    let magnet = swarm.magnet(&model.hf_repo_id, hash)?;
+    let magnet = swarm.magnet(&model.hf_repo_id, &p.hf_commit_sha, hash)?;
     let mut wanted = Vec::new();
     for file in files {
         if !have(root, file)? {
             wanted.push(file);
         }
     }
-    if wanted.iter().all(|f| swarm::optional(f)) {
+    if wanted
+        .iter()
+        .all(|f| swarm.optional(&model.hf_repo_id, &p.hf_commit_sha, f))
+    {
         return Ok(());
     }
     let staging = staging(root, manifest).map_err(|_| "Unsafe output directory.")?;
@@ -517,7 +520,14 @@ pub fn share(o: Share) -> Result<()> {
         return Err("Not sharing. Nothing was sent.");
     }
     println!("Checking your files...");
-    let metainfo = swarm::prepare(swarm, &model.hf_repo_id, hash, &root, &files)?;
+    let metainfo = swarm::prepare(
+        swarm,
+        &model.hf_repo_id,
+        &p.hf_commit_sha,
+        hash,
+        &root,
+        &files,
+    )?;
     let network = Network {
         open_port: o.open_port,
         ..Default::default()
@@ -612,7 +622,7 @@ pub fn run(o: Options) -> Result<()> {
             && let Some(hash) = &p.bt_v2_infohash
             && valid_hex(hash, 64)
             && let Some(uri) = match (&p.swarm, &p.magnet_uri) {
-                (Some(swarm), _) => Some(swarm.magnet(repo, hash)?),
+                (Some(swarm), _) => Some(swarm.magnet(repo, &p.hf_commit_sha, hash)?),
                 (None, Some(uri)) if *uri == format!("magnet:?xt=urn:btmh:1220{hash}") => {
                     Some(uri.as_str())
                 }
@@ -642,7 +652,10 @@ pub fn run(o: Options) -> Result<()> {
                 }
             }
         }
-        if asked && swarm::optional(file) {
+        if asked
+            && let Some(swarm) = &p.swarm
+            && swarm.optional(repo, &p.hf_commit_sha, file)
+        {
             left_out += 1;
             continue;
         }

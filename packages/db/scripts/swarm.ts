@@ -4,6 +4,7 @@ import { lstat, open, realpath } from "node:fs/promises";
 import { eq, sql } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import { reviewedLicense, sharingPolicy } from "../licenses";
+import { openfaceName } from "../torrent-name";
 import { fileChecksums, modelFiles, modelSnapshots } from "../schema";
 import { manifestParts, scan } from "./bank";
 import { LEFT_OUT, FileTree, dict, encode, hybridInfo, readMetainfo, sha, str, type Branch } from "./torrent";
@@ -48,20 +49,23 @@ async function originals(db:NodePgDatabase,id:string,directory:string,path:strin
     .leftJoin(fileChecksums,eq(fileChecksums.fileId,modelFiles.id))
     .where(eq(modelFiles.snapshotId,id)).limit(10001);
   if (!files.length || files.length>10000) throw new Error("Invalid file count");
-  const [terms]=await db.select({type:modelSnapshots.licenseType,name:modelSnapshots.licenseName})
+  const [terms]=await db.select({type:modelSnapshots.licenseType,name:modelSnapshots.licenseName,commit:modelSnapshots.hfCommitSha})
     .from(modelSnapshots).where(eq(modelSnapshots.id,id));
+  if (!terms) throw new Error("Ineligible snapshot");
   // Check again from the sealed files. The importer decided earlier, maybe with an older list.
-  if (sharingPolicy(terms?.type,terms?.name)!=="open" &&
-    !reviewedLicense(terms?.name,files.map(({file,extra})=>({...file,sha256:file.sha256??extra}))))
+  if (sharingPolicy(terms.type,terms.name)!=="open" &&
+    !reviewedLicense(terms.name,files.map(({file,extra})=>({...file,sha256:file.sha256??extra}))))
     throw new Error("Unreviewed license");
-  return {repo,root,supplied,files};
+  return {repo,commit:terms.commit,root,supplied,files};
 }
 
 /** Publish a torrent other people already share. Local originals must rebuild its info
     dictionary exactly, so it can hold only the files of this pinned revision. */
 export async function publishShared(db:NodePgDatabase,id:string,directory:string,path:string) {
-  const {repo,root,supplied,files}=await originals(db,id,directory,path);
-  const {info,piece,trackers}=readMetainfo(supplied);
+  const {repo,commit,root,supplied,files}=await originals(db,id,directory,path);
+  const {info,name:title,piece,trackers}=readMetainfo(supplied);
+  // The name only picks which layout to rebuild. The comparison below decides.
+  const openface=title===openfaceName(repo,commit);
   const known=new Map(files.map(row=>[row.file.path,row]));
   const names=new Set(files.map(row=>row.file.path.normalize("NFC").toLowerCase()));
   if (names.size!==files.length || files.every(row=>row.file.path===LEFT_OUT)) throw new Error("Ambiguous path");
@@ -72,13 +76,13 @@ export async function publishShared(db:NodePgDatabase,id:string,directory:string
     if (!checksum) throw new Error("Unsupported manifest");
     const {digest}=await scan(root,file,0,PIECE,consume);
     if (!timingSafeEqual(Buffer.from(checksum,"hex"),Buffer.from(digest,"hex"))) throw new Error("Checksum mismatch");
-  });
+  },openface ? commit : undefined);
   // Keep the description a sensible size for every torrent app.
   if (info.length>4*1024*1024) throw new Error("Metainfo too large");
   if (info.length!==expected.length || !timingSafeEqual(info,expected)) throw new Error("Unexpected metainfo");
   const v1=createHash("sha1").update(info).digest("hex");
   const result=await db.execute(sql`SELECT public.publish_shared_swarm(${id}::uuid,${sha(info).toString("hex")},
-    ${v1},${piece}::int,${sql.param(trackers)}::text[]) AS done`);
+    ${v1},${piece}::int,${sql.param(trackers)}::text[],${openface ? "openface" : null}) AS done`);
   if (result.rows[0]?.done!==true) throw new Error("Policy changed or another swarm is published");
 }
 

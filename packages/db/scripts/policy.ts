@@ -96,13 +96,17 @@ export function checkSource(path:string,source:string) {
   if (/\b(?:x-forwarded-for|user-agent|remoteAddress|x-real-ip)\b|console\.(?!error\("[A-Za-z ]+"\))/.test(source))
     throw new Error("Request metadata or unsafe logging");
   // Sharing asks a published tracker for one total. No other server code may reach out.
-  const calls=path==="packages/db/sharing.ts" ? source.replace("await fetch(countUrl(tracker,hash),","") : source;
+  const calls=path==="packages/db/sharing.ts" ? source.replace("await fetch(page,","") : source;
   // Only the detail panel's pinned publisher link may contain an external origin.
   const networkSource=path==="apps/web/app/panels.tsx"
     ? source.replace('return "https://huggingface.co/"+pin.repo+"/resolve/"+pin.hf_commit_sha+', 'return pinnedPath+')
     // The removal page may open one form on this project's own repository.
     : path==="apps/web/app/takedown/page.tsx"
       ? source.replace('const form = "https://github.com/LaytonGott/weight-index/issues/new?template=takedown.yml";', "")
+    // The only trackers this server may ask for a count. Adding one needs its own review.
+    : path==="packages/db/sharing.ts"
+      ? source.replace('["http://tracker.pirateface.co:6969/announce","http://tracker.pirateface.co:6969/scrape"]', "")
+        .replace('["udp://tracker.opentrackr.org:1337/announce","http://tracker.opentrackr.org:1337/scrape"]', "")
       : source;
   if (/node:(?:fs|http|https|net|dgram|child_process)|\b(?:redirect|createReadStream|sendFile|WebSocket)\s*\(|https?:\/\//i.test(networkSource)
     || (!client && /\bfetch\s*\(/.test(calls))) throw new Error("Unexpected network or file access");

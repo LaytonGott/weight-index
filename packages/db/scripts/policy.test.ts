@@ -92,6 +92,9 @@ test("source and artifact rules reject forbidden inputs before review",()=>{
   checkSource(sharing,read(sharing));
   assert.throws(()=>checkSource(sharing,read(sharing)+"fetch(target)"),/network/);
   assert.throws(()=>checkSource("packages/db/api.ts",read(sharing)),/network/);
+  // Another tracker, or another page on a reviewed one, needs its own review.
+  for (const other of [read(sharing).replaceAll("opentrackr.org","example.org"),read(sharing).replace("1337/scrape","1337/other")])
+    assert.throws(()=>checkSource(sharing,other),/network/);
   assert.throws(()=>checkSource("cli/src/proof.rs","#["+"ignore]"),/Disabled/);
   assert.throws(()=>checkSource("packages/db/scripts/proof.test.ts","test."+"skip('proof')"),/Disabled/);
 });

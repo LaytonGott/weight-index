@@ -420,7 +420,7 @@ export function ShareModel({ pin }: { pin: Model }) {
     <p className="about">Let other people download <bdi>{pin.title}</bdi> from your computer. Nothing is shared until you open the link.</p>
     <ol className="steps commands">
       <TorrentApp/>
-      <OpenStep pin={pin} action="share">Already have the files? Put them in a folder named <b>{pin.repo.replace("/", "__")}</b> and save to the folder above it.</OpenStep>
+      <OpenStep pin={pin} action="share">Already have the files? Put them in a folder named <b>{pin.folder}</b> and save to the folder above it.</OpenStep>
       <li>
         <strong>Leave the app running</strong>
         <span>You share while it runs. To stop, remove the model from the app.</span>

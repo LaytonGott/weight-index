@@ -145,9 +145,17 @@ test("browser projection strips links and fails closed on hostile API fields", (
   const joined = (fields:object) => project({...entry,snapshots:[{...snapshot,swarm:{...shared,...fields}}]});
   assert.equal(project(entry).shared,false);
   assert.equal(joined({}).shared,true);
+  assert.equal(joined({}).folder,"Org__Sample");
+  const named = "Org--Sample@"+snapshot.hf_commit_sha.slice(0,12);
+  const revision = joined({name:named,magnet:shared.magnet.replace("Org__Sample",named)});
+  assert.equal(revision.shared,true);
+  assert.equal(revision.folder,named);
   assert.doesNotMatch(JSON.stringify(joined({})), /magnet|infohash|tracker|a{64}|c{40}/);
   for (const fields of [{magnet:shared.magnet+"&x.pe=10.0.0.1:1"},{magnet:"javascript:alert(1)"},{trackers:[]},
-    {bt_v1_infohash:"d".repeat(40)},{magnet:shared.magnet.replace("Sample","Other")}]) {
+    {bt_v1_infohash:"d".repeat(40)},{magnet:shared.magnet.replace("Sample","Other")},
+    // A name must match the link and be one of the two known forms for this exact revision.
+    {name:"Org--Sample@"+snapshot.hf_commit_sha.slice(0,12)},{name:"../x",magnet:shared.magnet.replace("Org__Sample","../x")},
+    {name:"Org--Sample@ffffffffffff",magnet:shared.magnet.replace("Org__Sample","Org--Sample@ffffffffffff")}]) {
     assert.equal(joined(fields).shared,false);
     assert.equal(joined(fields).seeders,undefined);
   }

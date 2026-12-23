@@ -1,7 +1,7 @@
 //! Builds the info dictionary of a hybrid torrent from local files alone, so
 //! anyone who still holds a model can bring its swarm back.
 //! `packages/db/scripts/torrent.ts` must stay byte-for-byte identical. Both read
-//! `fixtures/hybrid.json`.
+//! `fixtures/hybrid.json` and `fixtures/openface.json`.
 use crate::catalog::ManifestFile;
 use sha1::Sha1;
 use sha2::{Digest, Sha256};
@@ -15,8 +15,29 @@ const BLOCK: usize = 16 * 1024;
 pub const MIN_PIECE: u64 = 1 << 20;
 pub const MAX_PIECE: u64 = 1 << 26;
 
-/// Git settings only. Shared torrents leave this one file out.
+/// Git settings only. Torrents with a plain name leave this one file out.
 pub const LEFT_OUT: &str = ".gitattributes";
+
+/// The two conventions people already share. The name shows which one a torrent follows.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Layout<'a> {
+    Plain,
+    /// OpenFace 1.0: every file, the commit in the name, padding only between files.
+    OpenFace(&'a str),
+}
+
+impl Layout<'_> {
+    pub fn name(self, repo: &str) -> String {
+        match self {
+            Layout::Plain => repo.replace('/', "__"),
+            Layout::OpenFace(commit) => format!(
+                "{}@{}",
+                repo.replace('/', "--"),
+                commit.get(..12).unwrap_or(commit)
+            ),
+        }
+    }
+}
 
 type Hash = [u8; 32];
 
@@ -67,16 +88,18 @@ fn text(out: &mut Vec<u8>, value: &[u8]) {
     out.extend(value);
 }
 
-struct Builder<F> {
+struct Builder<'f, F> {
     piece: u64,
     open: F,
     tree: Vec<u8>,
     list: Vec<u8>,
     pieces: Vec<u8>,
     count: usize,
+    openface: bool,
+    last: Option<&'f str>,
 }
 
-impl<R: Read, F: FnMut(&ManifestFile) -> io::Result<R>> Builder<F> {
+impl<R: Read, F: FnMut(&ManifestFile) -> io::Result<R>> Builder<'_, F> {
     fn walk<'a>(
         &mut self,
         dir: &BTreeMap<&'a [u8], Node<'a>>,
@@ -98,7 +121,9 @@ impl<R: Read, F: FnMut(&ManifestFile) -> io::Result<R>> Builder<F> {
 
     fn file(&mut self, file: &ManifestFile, path: &[&[u8]]) -> io::Result<()> {
         let size = file.size_bytes;
-        let root = self.hash(file)?;
+        // OpenFace adds no zeros after the last file with any content.
+        let end = self.openface && self.last == Some(file.path.as_str());
+        let root = self.hash(file, end)?;
         self.tree.extend(b"d0:d6:length");
         self.tree.extend(format!("i{size}e").bytes());
         if let Some(root) = root {
@@ -114,17 +139,21 @@ impl<R: Read, F: FnMut(&ManifestFile) -> io::Result<R>> Builder<F> {
         self.list.extend(b"ee");
         self.count += 1;
         let pad = size.next_multiple_of(self.piece) - size;
-        if pad > 0 {
+        if pad > 0 && !end {
             self.list
                 .extend(format!("d4:attr1:p6:lengthi{pad}e4:pathl4:.pad").bytes());
-            text(&mut self.list, format!("{}-{pad}", self.count).as_bytes());
+            let name = match self.openface {
+                true => pad.to_string(),
+                false => format!("{}-{pad}", self.count),
+            };
+            text(&mut self.list, name.as_bytes());
             self.list.extend(b"ee");
         }
         Ok(())
     }
 
     /// One pass over the file: its trusted SHA-256, its v1 pieces and its v2 root.
-    fn hash(&mut self, file: &ManifestFile) -> io::Result<Option<Hash>> {
+    fn hash(&mut self, file: &ManifestFile, end: bool) -> io::Result<Option<Hash>> {
         let width = (self.piece / BLOCK as u64) as usize;
         let mut input = (self.open)(file)?.take(file.size_bytes + 1);
         let mut whole = Sha256::new();
@@ -165,7 +194,10 @@ impl<R: Read, F: FnMut(&ManifestFile) -> io::Result<R>> Builder<F> {
         }
         if leaves.count > 0 {
             let zeros = vec![0; BLOCK];
-            let mut left = self.piece - total % self.piece;
+            let mut left = match end {
+                true => 0,
+                false => self.piece - total % self.piece,
+            };
             while left > 0 {
                 let n = left.min(BLOCK as u64);
                 v1.update(&zeros[..n as usize]);
@@ -190,6 +222,7 @@ impl<R: Read, F: FnMut(&ManifestFile) -> io::Result<R>> Builder<F> {
 /// The bencoded info dictionary. Fails if any file differs from its trusted SHA-256.
 pub fn info<R: Read>(
     repo: &str,
+    layout: Layout,
     piece: u64,
     files: &[ManifestFile],
     open: impl FnMut(&ManifestFile) -> io::Result<R>,
@@ -199,7 +232,8 @@ pub fn info<R: Read>(
         return Err(bad());
     }
     let mut root = BTreeMap::new();
-    for file in files.iter().filter(|f| f.path != LEFT_OUT) {
+    let openface = layout != Layout::Plain;
+    for file in files.iter().filter(|f| openface || f.path != LEFT_OUT) {
         let mut parts: Vec<_> = file.path.split('/').map(str::as_bytes).collect();
         let name = parts.pop().ok_or_else(bad)?;
         let mut dir = &mut root;
@@ -223,6 +257,12 @@ pub fn info<R: Read>(
         list: Vec::new(),
         pieces: Vec::new(),
         count: 0,
+        openface,
+        last: files
+            .iter()
+            .filter(|f| f.size_bytes > 0)
+            .map(|f| f.path.as_str())
+            .max_by(|a, b| a.split('/').cmp(b.split('/'))),
     };
     b.walk(&root, &mut Vec::new())?;
     let mut out = b"d9:file tree".to_vec();
@@ -230,7 +270,7 @@ pub fn info<R: Read>(
     out.extend(b"5:filesl");
     out.append(&mut b.list);
     out.extend(b"e12:meta versioni2e4:name");
-    text(&mut out, repo.replace('/', "__").as_bytes());
+    text(&mut out, layout.name(repo).as_bytes());
     out.extend(format!("12:piece lengthi{piece}e6:pieces").bytes());
     text(&mut out, &b.pieces);
     out.push(b'e');
@@ -253,6 +293,7 @@ mod tests {
     #[derive(Deserialize)]
     struct Vector {
         repo: String,
+        commit: Option<String>,
         piece_length: u64,
         files: Vec<Entry>,
         info_length: usize,
@@ -267,8 +308,14 @@ mod tests {
     }
 
     #[test]
-    fn rebuilds_the_shared_layout_and_refuses_changed_files() {
-        let v: Vector = serde_json::from_str(include_str!("../../fixtures/hybrid.json")).unwrap();
+    fn rebuilds_both_shared_layouts_and_refuses_changed_files() {
+        rebuilds(include_str!("../../fixtures/hybrid.json"));
+        rebuilds(include_str!("../../fixtures/openface.json"));
+    }
+
+    fn rebuilds(vector: &str) {
+        let v: Vector = serde_json::from_str(vector).unwrap();
+        let layout = v.commit.as_deref().map_or(Layout::Plain, Layout::OpenFace);
         let mut files: Vec<_> = v
             .files
             .iter()
@@ -287,15 +334,15 @@ mod tests {
                 .collect();
             Ok(io::Cursor::new(data))
         };
-        let out = info(&v.repo, v.piece_length, &files, read).unwrap();
+        let out = info(&v.repo, layout, v.piece_length, &files, read).unwrap();
         assert_eq!(out.len(), v.info_length);
         assert_eq!(hashes(&out), (v.bt_v1_infohash, v.bt_v2_infohash));
         for piece in [0, 1 << 19, (1 << 20) + 1, 1 << 27] {
-            assert!(info(&v.repo, piece, &files, read).is_err());
+            assert!(info(&v.repo, layout, piece, &files, read).is_err());
         }
         files[0].sha256 = files[1].sha256.clone();
-        assert!(info(&v.repo, v.piece_length, &files, read).is_err());
+        assert!(info(&v.repo, layout, v.piece_length, &files, read).is_err());
         files[0].sha256 = None;
-        assert!(info(&v.repo, v.piece_length, &files, read).is_err());
+        assert!(info(&v.repo, layout, v.piece_length, &files, read).is_err());
     }
 }

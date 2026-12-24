@@ -136,12 +136,17 @@ Reports expire after one hour. Renew only while sharing. Withdraw the report and
 
 ## Publish a verified swarm as an operator
 
-Use the offline verifier role and trusted originals after building the challenge bank. On the verifier machine, supply a tracker-free v2 metainfo file prepared independently. Only the strict [supported profile](docs/ARCHITECTURE.md#offline-swarm-publication) qualifies. Nothing copies this file into the registry. To list a torrent that people already share, use `shared` instead of `publish`. The verifier rebuilds it from your originals and lists it only if every byte agrees. See [shared torrents](docs/ARCHITECTURE.md#shared-torrents).
+Use the offline verifier role and trusted originals after building the challenge bank. On the verifier machine, supply a tracker-free v2 metainfo file prepared independently. Only the strict [supported profile](docs/ARCHITECTURE.md#offline-swarm-publication) qualifies. Nothing copies this file into the registry. To list a torrent that people already share, use `shared` instead of `publish`. The verifier rebuilds it from your originals and lists it only if every byte agrees. If the originals are too big for the verifier machine, use `job` and `checked` to do the reading on another computer you trust. See [shared torrents](docs/ARCHITECTURE.md#shared-torrents).
 
 ```sh
 pnpm swarm publish <snapshot-uuid> <absolute-private-directory> <absolute-metainfo-file>
 pnpm swarm shared <snapshot-uuid> <absolute-private-directory> <absolute-metainfo-file>
 pnpm swarm revoke <snapshot-uuid>
+
+# Or read the originals on another computer
+pnpm --silent swarm job <snapshot-uuid> <absolute-metainfo-file> > job.json
+python3 remote_check.py "$(cat job.json)" > output.log   # packages/db/scripts/remote_check.py, on that computer
+pnpm swarm checked <snapshot-uuid> <absolute-output-log> <absolute-metainfo-file>
 ```
 
 Revoke before changing a published hash. This removes discovery from the registry. It cannot recall links that other people already received.

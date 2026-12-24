@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import {spawnSync} from "node:child_process";
 import {createHash} from "node:crypto";
 import {mkdir,mkdtempDisposable,writeFile} from "node:fs/promises";
 import {tmpdir} from "node:os";
@@ -11,7 +12,7 @@ import {catalogRead} from "../catalog";
 import {modelSnapshots} from "../schema";
 import {count,countUrl,readCount,sharingRead} from "../sharing";
 import {parseRevision,saveRevision} from "./huggingface";
-import {publishShared,revokeSwarm} from "./swarm";
+import {publishChecked,publishShared,remoteJob,revokeSwarm} from "./swarm";
 import {testPostgres} from "./test-postgres";
 import {dict,hybridInfo,str} from "./torrent";
 
@@ -131,6 +132,92 @@ for (const {vector,name,layout} of layouts) test("a torrent made by others is li
     await saveRevision(db,parseRevision(entry,{...card,gated:"manual"}));
     assert.doesNotMatch(JSON.stringify(await read()),/swarm|magnet|infohash/);
     assert.equal((await ask()).status,404);
+    await assert.rejects(publish(),/Ineligible snapshot/);
+  } finally { client.release(true); }
+});
+
+// Runs the real remote_check.py. Only the download is replaced, with the fixture's own bytes.
+const driver=`import concurrent.futures,importlib.util,json,multiprocessing,sys
+spec=importlib.util.spec_from_file_location("remote_check",sys.argv[1]); c=importlib.util.module_from_spec(spec); spec.loader.exec_module(c)
+job,seeds,step=json.loads(sys.argv[2]),json.loads(sys.argv[3]),int(sys.argv[4])
+c.DONE=multiprocessing.Value("Q",0)
+def stream(url,size):
+    path=c.urllib.parse.unquote(url.split("https://huggingface.co/"+job["repo"]+"/resolve/"+job["commit"]+"/")[1])
+    data=bytes((i+seeds[path])%251 for i in range(size))
+    return (data[i:i+step] for i in range(0,size,step))
+c.stream=stream
+class Pool:
+    def __init__(self,*_): pass
+    def __enter__(self): return self
+    def __exit__(self,*_): pass
+    def submit(self,f,*a):
+        done=concurrent.futures.Future(); done.set_result(f(*a)); return done
+c.ProcessPoolExecutor=Pool
+c.check(job)`;
+
+test("a check run on another computer lists only the exact torrent and files",async t=>{
+  const vector=openface;
+  const {db,pool}=await testPostgres(t);
+  const dir=await mkdtempDisposable(join(tmpdir(),"remote-"));
+  t.after(()=>dir.remove());
+  const output=join(dir.path,"output.log"),path=join(dir.path,"theirs.torrent");
+  const siblings=vector.files.map(({path:rfilename,size,sha256})=>({rfilename,size,blobId:"b".repeat(40),lfs:{size,sha256}}));
+  await saveRevision(db,parseRevision({repo:vector.repo,originCountry:"US"},{id:vector.repo,sha:vector.commit,cardData:{license:"mit"},siblings}));
+  const [pin]=await db.select().from(modelSnapshots);
+  assert.ok(pin);
+  const info=await build(vector as Vector);
+  const torrent=(body:Buffer)=>dict([[key("announce-list"),announce(trackers)],[key("info"),body]]);
+  await writeFile(path,torrent(info));
+  const client=await pool.connect();
+  try {
+    await client.query("SET ROLE weight_index_verifier");
+    const trusted=drizzle(client);
+    const job=await remoteJob(trusted,pin.id,path);
+    // The other computer is told what to read, never what we expect to see.
+    assert.deepEqual(Object.keys(job).sort(),["commit","files","piece","repo"]);
+    assert.doesNotMatch(JSON.stringify(job),/[0-9a-f]{64}/);
+    const seeds=Object.fromEntries(vector.files.map((f,i)=>[f.path,i]));
+    const python=(step:number,changed={})=>{
+      const run=spawnSync(process.platform==="win32"?"python":"python3",["-IB","-c",driver,join(import.meta.dirname,"remote_check.py"),
+        JSON.stringify(job),JSON.stringify({...seeds,...changed}),String(step)],{encoding:"utf8"});
+      assert.equal(run.status,0,run.stderr);
+      return run.stdout;
+    };
+    const good=python(70001);
+    const line=good.split(/\r?\n/).find(l=>l.startsWith("RESULT "))!,result=JSON.parse(line.slice(7));
+    assert.equal(result.v1,vector.bt_v1_infohash);
+    assert.equal(result.v2,vector.bt_v2_infohash);
+    const say=(change:object)=>"RESULT "+JSON.stringify({...result,...change});
+    const files=(change:(file:{path:string,size:number,sha256:string},i:number)=>object)=>({files:result.files.map(change)});
+    const publish=()=>publishChecked(trusted,pin.id,output,path);
+    const listed=async()=>(await pool.query("SELECT bt_v2_infohash,bt_layout FROM models")).rows[0];
+    for (const [text,problem] of [
+      // One file with other bytes: its checksum is wrong, even though everything was computed honestly.
+      [python(1<<20,{small:9}),/Checksum mismatch/],
+      ["RESULT\n",/Expected one result/],[good+line,/Expected one result/],
+      [say({repo:"org/other"}),/something else/],[say({commit:"a".repeat(40)}),/something else/],[say({piece:2097152}),/something else/],
+      [say({v1:"0".repeat(40)}),/Unexpected metainfo/],[say({v2:"0".repeat(64)}),/Unexpected metainfo/],
+      [say({files:result.files.slice(1)}),/Unexpected files/],[say({files:[...result.files,result.files[0]]}),/Unexpected files/],
+      [say(files((f,i)=>i?f:{...f,path:"other"})),/Unexpected files/],[say(files((f,i)=>i?f:{...f,size:f.size+1})),/Unexpected files/],
+      [say(files((f,i)=>i?f:{...f,sha256:"0".repeat(64)})),/Checksum mismatch/],
+      [say({passed:true}),/unrecognized/i],[say({v2:result.v2.toUpperCase()}),/invalid/i],["RESULT {",/JSON/],
+    ] as const) {
+      await writeFile(output,text);
+      await assert.rejects(publish(),problem);
+      assert.equal((await listed()).bt_v2_infohash,null);
+    }
+    await writeFile(output,good);
+    // A good result does not vouch for a different torrent, or for one in the other layout.
+    await writeFile(path,torrent(Buffer.concat([info.subarray(0,-2),Buffer.from([info.at(-2)!^1]),info.subarray(-1)])));
+    await assert.rejects(publish(),/Unexpected metainfo/);
+    await writeFile(path,torrent(Buffer.from(info.toString("latin1").replace("22:org--demo@0123456789ab","9:org__demo"),"latin1")));
+    await assert.rejects(publish(),/Unsupported layout/);
+    await assert.rejects(remoteJob(trusted,pin.id,path),/Unsupported layout/);
+    await writeFile(path,torrent(info));
+    await publish();
+    assert.deepEqual(await listed(),{bt_v2_infohash:vector.bt_v2_infohash,bt_layout:"openface"});
+    await revokeSwarm(trusted,pin.id);
+    await pool.query("UPDATE models SET redistribution_allowed=false");
     await assert.rejects(publish(),/Ineligible snapshot/);
   } finally { client.release(true); }
 });

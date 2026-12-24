@@ -3,6 +3,7 @@ import { constants } from "node:fs";
 import { lstat, open, realpath } from "node:fs/promises";
 import { eq, sql } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
+import { z } from "zod";
 import { reviewedLicense, sharingPolicy } from "../licenses";
 import { openfaceName } from "../torrent-name";
 import { fileChecksums, modelFiles, modelSnapshots } from "../schema";
@@ -11,6 +12,7 @@ import { LEFT_OUT, FileTree, dict, encode, hybridInfo, readMetainfo, sha, str, t
 
 const PIECE = 1024 * 1024;
 const MAX_METADATA = 32 * 1024 * 1024;
+const MAX_INFO = 4 * 1024 * 1024;
 
 async function metadata(path:string) {
   const entry = await lstat(path,{bigint:true});
@@ -38,12 +40,10 @@ export async function revokeSwarm(db:NodePgDatabase,id:string) {
   if (result.rows[0]?.done!==true) throw new Error("Ineligible snapshot");
 }
 
-async function originals(db:NodePgDatabase,id:string,directory:string,path:string) {
+async function eligible(db:NodePgDatabase,id:string,path:string) {
   const policy=await db.execute(sql`SELECT hf_repo_id FROM public.publishable_snapshots WHERE snapshot_id=${id}::uuid`);
   const repo=policy.rows[0]?.hf_repo_id;
   if (typeof repo!=="string") throw new Error("Ineligible snapshot");
-  if (!(await lstat(directory)).isDirectory()) throw new Error("Invalid root");
-  const root=await realpath(directory);
   const supplied=await metadata(path);
   const files=await db.select({file:modelFiles,extra:fileChecksums.sha256}).from(modelFiles)
     .leftJoin(fileChecksums,eq(fileChecksums.fileId,modelFiles.id))
@@ -56,7 +56,31 @@ async function originals(db:NodePgDatabase,id:string,directory:string,path:strin
   if (sharingPolicy(terms.type,terms.name)!=="open" &&
     !reviewedLicense(terms.name,files.map(({file,extra})=>({...file,sha256:file.sha256??extra}))))
     throw new Error("Unreviewed license");
-  return {repo,commit:terms.commit,root,supplied,files};
+  return {repo,commit:terms.commit,supplied,files};
+}
+type Row=Awaited<ReturnType<typeof eligible>>["files"][number];
+const trusted=({file,extra}:Row)=>{
+  const checksum=file.sha256??extra;
+  if (!checksum) throw new Error("Unsupported manifest");
+  return Buffer.from(checksum,"hex");
+};
+
+async function originals(db:NodePgDatabase,id:string,directory:string,path:string) {
+  if (!(await lstat(directory)).isDirectory()) throw new Error("Invalid root");
+  return {...await eligible(db,id,path),root:await realpath(directory)};
+}
+
+function checkPaths(files:Row[]) {
+  const names=new Set(files.map(row=>row.file.path.normalize("NFC").toLowerCase()));
+  if (names.size!==files.length || files.every(row=>row.file.path===LEFT_OUT)) throw new Error("Ambiguous path");
+  for (const {file} of files) if (manifestParts(file.path).length>128) throw new Error("Ambiguous path");
+}
+
+async function list(db:NodePgDatabase,id:string,info:Buffer,piece:number,trackers:string[],openface:boolean) {
+  const v1=createHash("sha1").update(info).digest("hex");
+  const result=await db.execute(sql`SELECT public.publish_shared_swarm(${id}::uuid,${sha(info).toString("hex")},
+    ${v1},${piece}::int,${sql.param(trackers)}::text[],${openface ? "openface" : null}) AS done`);
+  if (result.rows[0]?.done!==true) throw new Error("Policy changed or another swarm is published");
 }
 
 /** Publish a torrent other people already share. Local originals must rebuild its info
@@ -67,23 +91,59 @@ export async function publishShared(db:NodePgDatabase,id:string,directory:string
   // The name only picks which layout to rebuild. The comparison below decides.
   const openface=title===openfaceName(repo,commit);
   const known=new Map(files.map(row=>[row.file.path,row]));
-  const names=new Set(files.map(row=>row.file.path.normalize("NFC").toLowerCase()));
-  if (names.size!==files.length || files.every(row=>row.file.path===LEFT_OUT)) throw new Error("Ambiguous path");
-  for (const {file} of files) if (manifestParts(file.path).length>128) throw new Error("Ambiguous path");
+  checkPaths(files);
   const expected=await hybridInfo(repo,piece,files.map(({file})=>({path:file.path,size:file.sizeBytes})),async(name,consume)=>{
-    const {file,extra}=known.get(name)!;
-    const checksum=file.sha256??extra;
-    if (!checksum) throw new Error("Unsupported manifest");
-    const {digest}=await scan(root,file,0,PIECE,consume);
-    if (!timingSafeEqual(Buffer.from(checksum,"hex"),Buffer.from(digest,"hex"))) throw new Error("Checksum mismatch");
+    const row=known.get(name)!,checksum=trusted(row);
+    const {digest}=await scan(root,row.file,0,PIECE,consume);
+    if (!timingSafeEqual(checksum,Buffer.from(digest,"hex"))) throw new Error("Checksum mismatch");
   },openface ? commit : undefined);
   // Keep the description a sensible size for every torrent app.
-  if (info.length>4*1024*1024) throw new Error("Metainfo too large");
+  if (info.length>MAX_INFO) throw new Error("Metainfo too large");
   if (info.length!==expected.length || !timingSafeEqual(info,expected)) throw new Error("Unexpected metainfo");
-  const v1=createHash("sha1").update(info).digest("hex");
-  const result=await db.execute(sql`SELECT public.publish_shared_swarm(${id}::uuid,${sha(info).toString("hex")},
-    ${v1},${piece}::int,${sql.param(trackers)}::text[],${openface ? "openface" : null}) AS done`);
-  if (result.rows[0]?.done!==true) throw new Error("Policy changed or another swarm is published");
+  await list(db,id,info,piece,trackers,openface);
+}
+
+async function openfaceTorrent(db:NodePgDatabase,id:string,path:string) {
+  const {repo,commit,supplied,files}=await eligible(db,id,path);
+  const {info,name,piece,trackers}=readMetainfo(supplied);
+  checkPaths(files);
+  if (name!==openfaceName(repo,commit)) throw new Error("Unsupported layout");
+  if (info.length>MAX_INFO) throw new Error("Metainfo too large");
+  files.forEach(trusted);
+  return {repo,commit,info,piece,trackers,files};
+}
+
+/** The work order for remote_check.py: which public files to read, and no expected answers. */
+export async function remoteJob(db:NodePgDatabase,id:string,path:string) {
+  const {repo,commit,piece,files}=await openfaceTorrent(db,id,path);
+  return {repo,commit,piece,files:files.map(({file})=>({path:file.path,size:file.sizeBytes}))};
+}
+
+const hex=(length:number)=>z.string().regex(new RegExp("^[0-9a-f]{"+length+"}$"));
+const report=z.strictObject({
+  repo:z.string(),commit:hex(40),piece:z.int(),v1:hex(40),v2:hex(64),
+  files:z.array(z.strictObject({path:z.string(),size:z.int().min(0),sha256:hex(64)})).max(10000),
+});
+
+/** Publish a torrent other people already share, from the output of remote_check.py. The operator
+    trusts that computer to have read the real files. Every checksum it computed must match ours,
+    and the description it rebuilt must be the supplied one. */
+export async function publishChecked(db:NodePgDatabase,id:string,output:string,path:string) {
+  const {repo,commit,info,piece,trackers,files}=await openfaceTorrent(db,id,path);
+  const lines=(await metadata(output)).toString().split(/\r?\n/).filter(line=>line.startsWith("RESULT "));
+  if (lines.length!==1) throw new Error("Expected one result");
+  const found=report.parse(JSON.parse(lines[0]!.slice(7)));
+  if (found.repo!==repo || found.commit!==commit || found.piece!==piece) throw new Error("Result is for something else");
+  const seen=new Map(found.files.map(file=>[file.path,file]));
+  if (seen.size!==found.files.length || seen.size!==files.length) throw new Error("Unexpected files");
+  for (const row of files) {
+    const file=seen.get(row.file.path);
+    if (!file || file.size!==row.file.sizeBytes) throw new Error("Unexpected files");
+    if (!timingSafeEqual(trusted(row),Buffer.from(file.sha256,"hex"))) throw new Error("Checksum mismatch");
+  }
+  if (!timingSafeEqual(sha(info),Buffer.from(found.v2,"hex")) ||
+      !timingSafeEqual(createHash("sha1").update(info).digest(),Buffer.from(found.v1,"hex"))) throw new Error("Unexpected metainfo");
+  await list(db,id,info,piece,trackers,true);
 }
 
 /** Publish our own trackerless v2 metainfo. */

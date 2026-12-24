@@ -116,11 +116,14 @@ export class V1Pieces {
 const order = (path:string) => Buffer.from(path.replaceAll("/","\0"));
 
 export type Read = (path:string,consume:(chunk:Buffer)=>void) => Promise<void>;
+/** Hashes copied out of a torrent instead of computed from files. */
+export type Claimed = {root:(path:string)=>Buffer|undefined,pieces:Buffer};
 
 /** The info dictionary people already share: v1 and v2 together, 8 MiB pieces in most cases.
     With a commit it follows the OpenFace 1.0 convention: every file, the revision in the name,
-    and padding only between files. */
-export async function hybridInfo(repo:string,piece:number,files:{path:string,size:number}[],read:Read,commit?:string) {
+    and padding only between files. Given claimed hashes instead of a reader, it proves nothing about
+    contents: the result equals the torrent only if everything else in it is exactly this layout. */
+export async function hybridInfo(repo:string,piece:number,files:{path:string,size:number}[],source:Read|Claimed,commit?:string) {
   if (!Number.isInteger(Math.log2(piece)) || piece<2**20 || piece>2**26) throw new Error("Unsupported piece size");
   type Folder = Map<string,Folder|number>;
   const root:Folder = new Map();
@@ -141,7 +144,7 @@ export async function hybridInfo(repo:string,piece:number,files:{path:string,siz
     .sort((a,b)=>Buffer.compare(order(a),order(b))).at(-1);
   const v1 = new V1Pieces(piece);
   const list:Buffer[] = [];
-  let count = 0;
+  let count = 0, total = 0;
   const entry = (size:number,path:string[],pad=false) => list.push(dict([
     ...(pad ? [[Buffer.from("attr"),str(Buffer.from("p"))] as [Buffer,Buffer]] : []),
     [Buffer.from("length"),Buffer.from("i"+size+"e")],
@@ -153,32 +156,43 @@ export async function hybridInfo(repo:string,piece:number,files:{path:string,siz
     for (const name of names) {
       const child = folder.get(name)!, full = [...path,name];
       if (typeof child!=="number") { out.set(name,await walk(child,full)); continue; }
-      const tree = new FileTree(child,piece);
-      await read(full.join("/"),chunk=>{ tree.consume(chunk); v1.consume(chunk); });
-      const result = tree.finish();
       const properties:Branch = new Map([["length",Buffer.from("i"+child+"e")]]);
-      if (result) properties.set("pieces root",str(result.root));
+      let root:Buffer|undefined;
+      if (typeof source==="function") {
+        const tree = new FileTree(child,piece);
+        await source(full.join("/"),chunk=>{ tree.consume(chunk); v1.consume(chunk); });
+        root = tree.finish()?.root;
+      } else if (child) {
+        root = source.root(full.join("/"));
+        if (!root) throw new Error("Unexpected metainfo");
+      }
+      if (root) properties.set("pieces root",str(root));
       out.set(name,new Map([["",properties]]));
       entry(child,full);
       count++;
-      if (commit && full.join("/")===last) v1.end();
-      const padding = v1.pad();
+      total += Math.ceil(child/piece);
+      const end = commit && full.join("/")===last;
+      if (end) v1.end();
+      v1.pad();
+      const padding = end ? 0 : (piece-child%piece)%piece;
       if (padding) entry(padding,[".pad",commit ? String(padding) : count+"-"+padding],true);
     }
     return out;
   }
   const tree = await walk(root,[]);
+  const pieces = typeof source==="function" ? Buffer.concat(v1.pieces) : source.pieces;
+  if (pieces.length!==total*20) throw new Error("Unexpected metainfo");
   return encode(new Map<string,Branch|Buffer>([
     ["file tree",tree],["files",Buffer.concat([Buffer.from("l"),...list,Buffer.from("e")])],
     ["meta version",Buffer.from("i2e")],["name",str(Buffer.from(commit ? openfaceName(repo,commit) : plainName(repo)))],
-    ["piece length",Buffer.from("i"+piece+"e")],["pieces",str(Buffer.concat(v1.pieces))],
+    ["piece length",Buffer.from("i"+piece+"e")],["pieces",str(pieces)],
   ]));
 }
 
 const TRACKER = /^(?:udp|https?):\/\/(?:[a-z0-9-]{1,63}\.)+[a-z]{2,63}(?::[0-9]{1,5})?\/announce$/;
 
 // A small strict reader for files made by others. It returns the exact bytes of
-// the info dictionary, its name, piece size and the usable tracker addresses.
+// the info dictionary, its name, piece size, usable tracker addresses and the hashes it claims.
 export function readMetainfo(data:Buffer) {
   type Value = Buffer | number | Value[] | Map<string,Value>;
   let at = 0, info:Buffer|undefined;
@@ -220,5 +234,12 @@ export function readMetainfo(data:Buffer) {
   if (!(top instanceof Map) || at!==data.length || !info || typeof piece!=="number" || !Buffer.isBuffer(name)) throw bad();
   const urls = [top.get("announce"),top.get("announce-list")].flat(2)
     .filter(url=>Buffer.isBuffer(url)).map(url=>url.toString("latin1")).filter(url=>TRACKER.test(url));
-  return {info,name:name.toString(),piece,trackers:Array.from(new Set(urls)).slice(0,4)};
+  const pieces = parsed instanceof Map ? parsed.get("pieces") : undefined;
+  const claimed:Claimed = {pieces:Buffer.isBuffer(pieces) ? pieces : Buffer.alloc(0),root(path) {
+    let found = parsed instanceof Map ? parsed.get("file tree") : undefined;
+    for (const part of [...path.split("/"),"","pieces root"])
+      found = found instanceof Map ? found.get(Buffer.from(part).toString("latin1")) : undefined;
+    return Buffer.isBuffer(found) && found.length===32 ? found : undefined;
+  }};
+  return {info,name:name.toString(),piece,trackers:Array.from(new Set(urls)).slice(0,4),claimed};
 }

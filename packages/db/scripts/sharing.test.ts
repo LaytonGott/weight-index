@@ -213,6 +213,25 @@ test("a check run on another computer lists only the exact torrent and files",as
     await writeFile(path,torrent(Buffer.from(info.toString("latin1").replace("22:org--demo@0123456789ab","9:org__demo"),"latin1")));
     await assert.rejects(publish(),/Unsupported layout/);
     await assert.rejects(remoteJob(trusted,pin.id,path),/Unsupported layout/);
+    // Even if the other computer approves them, torrents that hold anything but our exact files are refused.
+    const text=info.toString("latin1");
+    for (const [body,problem] of [
+      [text.replaceAll("5:small","5:smaIl"),/Unexpected metainfo/],
+      [text.replace("5:small","5:extrad0:d6:lengthi0eee5:small"),/Unexpected metainfo/],
+      [text.replace(/6:lengthi16385e/,"6:lengthi16386e"),/Unexpected metainfo/],
+      [text.slice(0,-1)+"7:privatei1ee",/Unexpected metainfo/],
+      [text.replace(/6:pieces(\d+):/,(_,n)=>"6:pieces"+(Number(n)+20)+":"+"x".repeat(20)),/Unexpected metainfo/],
+      [text.replace(".pad/","_pad/").replace("4:.pad","4:_pad"),/Unexpected metainfo/],
+      [text.replace("12:piece lengthi1048576e","12:piece lengthi1048577e"),/Unsupported piece size/],
+    ] as const) {
+      const changed=Buffer.from(body,"latin1"),h=(name:string)=>createHash(name).update(changed).digest("hex");
+      assert.notDeepEqual(changed,info);
+      await writeFile(path,torrent(changed));
+      await writeFile(output,say({v1:h("sha1"),v2:h("sha256"),...(body.includes("i1048577e")?{piece:1048577}:{})}));
+      await assert.rejects(publish(),problem);
+      await assert.rejects(remoteJob(trusted,pin.id,path),problem);
+    }
+    await writeFile(output,good);
     await writeFile(path,torrent(info));
     await publish();
     assert.deepEqual(await listed(),{bt_v2_infohash:vector.bt_v2_infohash,bt_layout:"openface"});

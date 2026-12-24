@@ -105,15 +105,19 @@ export async function publishShared(db:NodePgDatabase,id:string,directory:string
 
 async function openfaceTorrent(db:NodePgDatabase,id:string,path:string) {
   const {repo,commit,supplied,files}=await eligible(db,id,path);
-  const {info,name,piece,trackers}=readMetainfo(supplied);
+  const {info,name,piece,trackers,claimed}=readMetainfo(supplied);
   checkPaths(files);
   if (name!==openfaceName(repo,commit)) throw new Error("Unsupported layout");
   if (info.length>MAX_INFO) throw new Error("Metainfo too large");
   files.forEach(trusted);
+  // Everything except the hashes is checked here, against our own file list. The other computer
+  // is needed only to say whether those hashes belong to the real files.
+  const expected=await hybridInfo(repo,piece,files.map(({file})=>({path:file.path,size:file.sizeBytes})),claimed,commit);
+  if (info.length!==expected.length || !timingSafeEqual(info,expected)) throw new Error("Unexpected metainfo");
   return {repo,commit,info,piece,trackers,files};
 }
 
-/** The work order for remote_check.py: which public files to read, and no expected answers. */
+/** The work order for remote_check.py: which public files to read, without the answers we expect. */
 export async function remoteJob(db:NodePgDatabase,id:string,path:string) {
   const {repo,commit,piece,files}=await openfaceTorrent(db,id,path);
   return {repo,commit,piece,files:files.map(({file})=>({path:file.path,size:file.sizeBytes}))};

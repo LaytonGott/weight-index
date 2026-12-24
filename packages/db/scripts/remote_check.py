@@ -3,7 +3,7 @@
 #
 #   python remote_check.py '<output of pnpm swarm job>'
 #
-# It never learns the expected answer. It prints what it computed on one line that starts
+# It is not told which answer we expect. It prints what it computed on one line that starts
 # with RESULT, and `pnpm swarm checked` compares that with the database and the torrent.
 import hashlib, http.client, json, multiprocessing, os, sys, time, urllib.error, urllib.parse, urllib.request
 from concurrent.futures import ProcessPoolExecutor, FIRST_COMPLETED, wait
@@ -100,6 +100,7 @@ def share(counter):
     DONE = counter
 
 def check(job):
+    if job['piece'] not in [1 << n for n in range(20, 27)]: raise ValueError('Unsupported piece size')
     files = sorted(job['files'], key=lambda f: [part.encode() for part in f['path'].split('/')])
     total, start = sum(f['size'] for f in files), time.time()
     last = [f['path'] for f in files if f['size']][-1]

@@ -97,6 +97,14 @@ test("offline publication requires exact canonical BEP 52 metadata, originals an
   assert.equal((await read()).bt_v2_infohash,undefined);
   await saveRevision(db,parseRevision(entry,{...card,sha:"b".repeat(40)}));
   await assert.rejects(publish(),/Ineligible snapshot/);
+  // Even with permission forced on, a license name without its reviewed text cannot be published.
+  const claimed={...card,id:"org/claimed",cardData:{license:"other",license_name:"kimi-k3"},
+    siblings:[...siblings,{rfilename:"LICENSE",size:1,blobId:"9".repeat(40)}]};
+  await saveRevision(db,parseRevision({...entry,repo:claimed.id},claimed));
+  const {rows:[named]}=await pool.query("SELECT s.id FROM model_snapshots s JOIN models m ON m.id=s.model_id WHERE m.hf_repo_id=$1",[claimed.id]);
+  await assert.rejects(publishSwarm(trusted,named.id,root,path),/Ineligible snapshot/);
+  await pool.query("UPDATE models SET redistribution_allowed=true WHERE hf_repo_id=$1",[claimed.id]);
+  await assert.rejects(publishSwarm(trusted,named.id,root,path),/Unreviewed license/);
   } finally { client.release(true); }
 });
 

@@ -72,6 +72,10 @@ test("source and artifact rules reject forbidden inputs before review",()=>{
   checkSource(panel,read(panel));
   for(const bad of ['fetch(target)','"https://elsewhere.invalid/"','redirect(url)'])
     assert.throws(()=>checkSource(panel,read(panel)+bad),/Unexpected network/);
+  const removal="apps/web/app/takedown/page.tsx";
+  checkSource(removal,read(removal));
+  for(const bad of [read(removal)+'"https://elsewhere.invalid/"',read(removal).replace("LaytonGott","Other"),read(removal)+'fetch(form)'])
+    assert.throws(()=>checkSource(removal,bad),/Unexpected network/);
   const page="apps/web/app/page.tsx";
   assert.throws(()=>checkSource(page,"row.magnet"),/Unreviewed magnet output/);
   assert.throws(()=>checkSource(page,'"use server"'),/Unreviewed server action/);
@@ -84,6 +88,13 @@ test("source and artifact rules reject forbidden inputs before review",()=>{
   for (const bad of ["t."+"skip()","t."+"todo()","{sk"+"ip: process.env.X}", "#["+"cfg_attr(test, ignore)]"])
     assert.throws(()=>checkSource(page,bad),/Disabled test/);
   assert.throws(()=>checkSource("packages/db/api.ts","fetch(target)"),/network/);
+  const sharing="packages/db/sharing.ts";
+  checkSource(sharing,read(sharing));
+  assert.throws(()=>checkSource(sharing,read(sharing)+"fetch(target)"),/network/);
+  assert.throws(()=>checkSource("packages/db/api.ts",read(sharing)),/network/);
+  // Another tracker, or another page on a reviewed one, needs its own review.
+  for (const other of [read(sharing).replaceAll("opentrackr.org","example.org"),read(sharing).replace("1337/scrape","1337/other")])
+    assert.throws(()=>checkSource(sharing,other),/network/);
   assert.throws(()=>checkSource("cli/src/proof.rs","#["+"ignore]"),/Disabled/);
   assert.throws(()=>checkSource("packages/db/scripts/proof.test.ts","test."+"skip('proof')"),/Disabled/);
 });

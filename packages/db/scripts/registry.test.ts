@@ -1,10 +1,13 @@
 import { canonical,labs } from "./discover";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
 import { modelFiles, models, modelSnapshots } from "../schema";
+import { reviewedLicense, reviewedTexts, sharingPolicy } from "../licenses";
 import { publicRetrieval } from "../retrieval";
 import { parseRevision, saveRevision, seeds } from "./huggingface";
 
@@ -67,6 +70,41 @@ test("only explicit and unambiguous permissive licenses enable retrieval", () =>
   assert.equal(allowed({ license: "other", license_name: "mit" }), false);
   assert.equal(allowed({ license: "mit" }, ["license:gemma"]), false);
   assert.equal(parseRevision(entry, { ...payload, gated: "manual" }).model.redistributionAllowed, false);
+});
+
+test("reviewed license copies match their recorded hashes", async () => {
+  for (const text of reviewedTexts) {
+    const data = await readFile("../../apps/web/public" + text.copy);
+    assert.equal(createHash("sha256").update(data).digest("hex"), text.sha256);
+    assert.equal(createHash("sha1").update("blob " + data.length + "\0").update(data).digest("hex"), text.gitBlobSha1);
+    assert.ok(text.limits.length);
+  }
+  assert.equal(new Set(reviewedTexts.map(text => text.sha256)).size, reviewedTexts.length);
+});
+
+test("a license with terms needs its exact reviewed text, not just its name", () => {
+  const kimi = reviewedTexts.find(text => text.license === "kimi-k3")!;
+  const card = { license: "other", license_name: "kimi-k3" };
+  const listed = (blobId: string, rfilename = "LICENSE") => ({ rfilename, size: 3065, blobId });
+  const allowed = (change: object, blob = kimi.gitBlobSha1, path = "LICENSE") => parseRevision(entry,
+    { ...payload, tags: ["license:other"], cardData: card, siblings: [weights, listed(blob, path)], ...change }).model.redistributionAllowed;
+  assert.equal(allowed({}), true);
+  assert.equal(allowed({}, "f".repeat(40)), false);
+  assert.equal(allowed({}, kimi.gitBlobSha1, "docs/LICENSE"), false);
+  assert.equal(allowed({ siblings: [weights] }), false);
+  assert.equal(allowed({ gated: "auto" }), false);
+  assert.equal(allowed({ tags: ["license:mit"] }), false);
+  // The right text under another name, and names whose terms nobody approved.
+  for (const license_name of ["modified-mit", "mit", "gemma", "llama3.1", "lfm1.0"])
+    assert.equal(allowed({ cardData: { license: "other", license_name } }), false);
+  assert.equal(sharingPolicy("unknown", "kimi-k3"), "terms");
+  assert.equal(sharingPolicy("mit", "MIT"), "open");
+  for (const [type, name] of [["mit", "kimi-k3"], ["unknown", "mit"], ["llama_community", "llama3.1"], ["gemma", "gemma"], ["unknown", null]] as const)
+    assert.equal(sharingPolicy(type, name), null);
+  // A trusted SHA-256 wins over the Git hash.
+  assert.equal(reviewedLicense("kimi-k3", [{ path: "LICENSE", sha256: "0".repeat(64), gitBlobSha1: kimi.gitBlobSha1 }]), undefined);
+  assert.equal(reviewedLicense("Kimi-K3", [{ path: "LICENSE", sha256: kimi.sha256 }]), kimi);
+  assert.equal(reviewedLicense("kimi-k3", [{ path: "LICENSE", sha256: null }]), undefined);
 });
 
 test("swarm metadata and opt-ins are bound to the eligible sealed revision", async t => {

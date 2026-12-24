@@ -1,9 +1,14 @@
-use crate::client::{INVALID, Registry, Result};
+use crate::{
+    client::{INVALID, Registry, Result},
+    local::stamp,
+    node::confirm,
+    swarm::{self, Network, Swarm},
+};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File},
-    io::{self, Read},
+    io::{self, IsTerminal, Read},
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
@@ -17,9 +22,12 @@ use weight_index::catalog::{ManifestFile, valid_hex, valid_id};
 
 #[derive(clap::Args)]
 pub struct Options {
-    /// Print the tracker-free magnet for an external client if mirrors fail. Peers see your IP.
+    /// Print the magnet for an external client if mirrors fail. Peers see your IP.
     #[arg(long)]
     magnet: bool,
+    /// Download from people sharing the model instead of Hugging Face. They can see your IP address.
+    #[arg(long, conflicts_with = "magnet")]
+    torrent: bool,
     /// Download one exact manifest path instead of the entire repository.
     #[arg(long, conflicts_with = "magnet")]
     file: Option<String>,
@@ -63,6 +71,7 @@ struct Pin {
     mirrors: Vec<String>,
     magnet_uri: Option<String>,
     bt_v2_infohash: Option<String>,
+    swarm: Option<Swarm>,
 }
 
 #[derive(Debug)]
@@ -349,33 +358,29 @@ fn matches(pattern: &str, path: &str) -> bool {
     }
     *row.last().unwrap()
 }
-pub fn run(o: Options) -> Result<()> {
-    let client = Registry::connect(&o.registry, None)?;
-    let models = if let Some(repo) = &o.repo {
-        find(&client, repo)?
+/// One listed model that its license lets people pass on, by repository or snapshot.
+fn resolve(client: &Registry, repo: Option<&str>, snapshot: Option<&str>) -> Result<Model> {
+    let mut models: Vec<_> = if let Some(repo) = repo {
+        find(client, repo)?
             .into_iter()
             .filter(|m| m.hf_repo_id.eq_ignore_ascii_case(repo))
             .collect()
     } else {
-        let id = o
-            .snapshot
-            .as_deref()
-            .filter(|id| valid_id(id))
-            .ok_or(INVALID)?;
+        let id = snapshot.filter(|id| valid_id(id)).ok_or(INVALID)?;
         client
             .get::<Catalog>(&format!("/api/models?snapshot_id={id}"))?
             .models
     };
-    let [model] = models.as_slice() else {
+    let (Some(model), true) = (models.pop(), models.is_empty()) else {
         return Err("No unique repository match. Try weight-index search.");
     };
-    if !allowed(model) {
+    if !allowed(&model) {
         return Err("Verification only. Community retrieval is disabled.");
     }
     let p = &model.snapshots[0];
     let repo = &model.hf_repo_id;
     if !valid_id(&p.id)
-        || o.snapshot.as_ref().is_some_and(|s| s != &p.id)
+        || snapshot.is_some_and(|s| s != p.id)
         || !valid_hex(&p.hf_commit_sha, 40)
         || p.mirrors.len() > 8
         || repo.split('/').count() != 2
@@ -388,7 +393,159 @@ pub fn run(o: Options) -> Result<()> {
     {
         return Err(INVALID);
     }
-    let mut files = client.manifest(&p.id)?;
+    Ok(model)
+}
+/// The folder pull creates when none is given. Share looks in the same place.
+fn default_folder(model: &Model) -> PathBuf {
+    PathBuf::from(format!(
+        "{}-{}",
+        model.hf_repo_id.replace('/', "--"),
+        &model.snapshots[0].hf_commit_sha[..8]
+    ))
+}
+/// True if the finished file is already there. A different file is never overwritten.
+fn have(root: &Path, file: &ManifestFile) -> Result<bool> {
+    let path = target(root, file).map_err(|_| "Unsafe output directory.")?;
+    if !regular(&path).map_err(|_| INVALID)? {
+        return Ok(false);
+    }
+    if File::open(&path)
+        .and_then(|f| check(f, file))
+        .unwrap_or(false)
+    {
+        return Ok(true);
+    }
+    Err("Existing file differs. Use a dedicated output folder.")
+}
+/// The private folder for unfinished files. The torrent engine follows links and
+/// opens every listed file, so refuse any link already waiting at one of its paths.
+fn staging(root: &Path, manifest: &[ManifestFile]) -> io::Result<PathBuf> {
+    let staging = root.join(".weight-index-swarm");
+    if let Err(e) = fs::create_dir(&staging)
+        && e.kind() != io::ErrorKind::AlreadyExists
+    {
+        return Err(e);
+    }
+    if !staging.symlink_metadata()?.is_dir() || staging.canonicalize()? != staging {
+        return Err(io::Error::other("unsafe directory"));
+    }
+    for file in manifest {
+        let path = target(&staging, file)?;
+        if regular(&path)? {
+            stamp(&File::open(&path)?)?;
+        }
+    }
+    Ok(staging)
+}
+/// Fetch what is missing from people sharing it. Files leave the staging folder
+/// only after their SHA-256 matches. Unfinished pieces stay there for next time.
+fn from_people(
+    model: &Model,
+    root: &Path,
+    manifest: &[ManifestFile],
+    files: &[ManifestFile],
+    network: &Network,
+) -> Result<()> {
+    let p = &model.snapshots[0];
+    let (Some(swarm), Some(hash)) = (&p.swarm, &p.bt_v2_infohash) else {
+        return Err("Nobody is known to be sharing this model yet.");
+    };
+    let magnet = swarm.magnet(&model.hf_repo_id, &p.hf_commit_sha, hash)?;
+    let mut wanted = Vec::new();
+    for file in files {
+        if !have(root, file)? {
+            wanted.push(file);
+        }
+    }
+    if wanted
+        .iter()
+        .all(|f| swarm.optional(&model.hf_repo_id, &p.hf_commit_sha, f))
+    {
+        return Ok(());
+    }
+    let staging = staging(root, manifest).map_err(|_| "Unsafe output directory.")?;
+    let got = swarm::download(magnet, &staging, manifest, &wanted, network)?;
+    println!("Checking every file...");
+    for file in wanted.iter().filter(|f| got.contains(&f.path)) {
+        let part = staging.join(&file.path);
+        if !File::open(&part)
+            .and_then(|f| check(f, file))
+            .unwrap_or(false)
+        {
+            let _ = fs::remove_file(&part);
+            return Err("A file did not match its checksum, so it was thrown away. Try again.");
+        }
+        if !have(root, file)? {
+            fs::rename(&part, root.join(&file.path)).map_err(|_| "Cannot save a file.")?;
+        }
+    }
+    let _ = fs::remove_dir_all(&staging);
+    Ok(())
+}
+
+#[derive(clap::Args)]
+pub struct Share {
+    /// Publisher and repository, for example Qwen/Qwen3-8B.
+    repo: String,
+    /// Folder that holds the model. Defaults to the one pull creates.
+    #[arg(long)]
+    root: Option<PathBuf>,
+    #[arg(long, default_value = "https://weight-index-sandy.vercel.app")]
+    registry: String,
+    /// Ask your router to let people connect to you. Helps when nobody can reach you.
+    #[arg(long)]
+    open_port: bool,
+    /// Start without asking.
+    #[arg(long)]
+    yes: bool,
+}
+pub fn share(o: Share) -> Result<()> {
+    let client = Registry::connect(&o.registry, None)?;
+    let model = resolve(&client, Some(&o.repo), None)?;
+    let p = &model.snapshots[0];
+    let (Some(swarm), Some(hash)) = (&p.swarm, &p.bt_v2_infohash) else {
+        return Err("This model cannot be shared here yet.");
+    };
+    let files = client.manifest(&p.id)?;
+    let root = o
+        .root
+        .unwrap_or_else(|| default_folder(&model))
+        .canonicalize()
+        .map_err(|_| "Model folder not found. Run pull first, or point to it with --root.")?;
+    println!(
+        "Sharing sends {} to other people until you stop it. They, and the public trackers that connect you, can see your IP address.",
+        model.hf_repo_id
+    );
+    if !o.yes && !confirm("Start sharing?") {
+        return Err("Not sharing. Nothing was sent.");
+    }
+    println!("Checking your files...");
+    let metainfo = swarm::prepare(
+        swarm,
+        &model.hf_repo_id,
+        &p.hf_commit_sha,
+        hash,
+        &root,
+        &files,
+    )?;
+    let network = Network {
+        open_port: o.open_port,
+        ..Default::default()
+    };
+    let ready = |_| println!("You are sharing. Keep this window open. Press Ctrl+C to stop.");
+    let sent = swarm::share(metainfo, &root, &network, ready, async {
+        let _ = tokio::signal::ctrl_c().await;
+    })?;
+    println!("Stopped. You sent {:.1} GB.", sent as f64 / 1e9);
+    Ok(())
+}
+pub fn run(o: Options) -> Result<()> {
+    let client = Registry::connect(&o.registry, None)?;
+    let model = &resolve(&client, o.repo.as_deref(), o.snapshot.as_deref())?;
+    let p = &model.snapshots[0];
+    let repo = &model.hf_repo_id;
+    let manifest = client.manifest(&p.id)?;
+    let mut files = manifest.clone();
     if let Some(name) = o.file {
         files.retain(|f| f.path == name);
         if files.len() != 1 {
@@ -404,13 +561,7 @@ pub fn run(o: Options) -> Result<()> {
             return Err("No matching files in this revision.");
         }
     }
-    let out = o.out.unwrap_or_else(|| {
-        PathBuf::from(format!(
-            "{}-{}",
-            repo.replace('/', "--"),
-            &p.hf_commit_sha[..8]
-        ))
-    });
+    let out = o.out.unwrap_or_else(|| default_folder(model));
     println!(
         "Downloading {} files ({} bytes) into {}",
         files.len(),
@@ -440,6 +591,9 @@ pub fn run(o: Options) -> Result<()> {
             .proxy(None)
             .https_only(true)
             .max_redirects(6)
+            // A blocked site often never answers. Move on instead of waiting.
+            .timeout_connect(Some(Duration::from_secs(20)))
+            .timeout_recv_response(Some(Duration::from_secs(60)))
             .timeout_global(Some(Duration::from_secs(86400)))
             .build(),
         DefaultConnector::default(),
@@ -448,41 +602,81 @@ pub fn run(o: Options) -> Result<()> {
     fs::create_dir_all(&out).map_err(|_| "Cannot create output folder.")?;
     let root = out.canonicalize().map_err(|_| INVALID)?;
     let download = agent(86400);
+    let mut asked = o.torrent;
+    if o.torrent {
+        from_people(model, &root, &manifest, &files, &Network::default())?;
+    }
+    let mut left_out = 0;
     for file in &files {
-        let path = target(&root, file).map_err(|_| "Unsafe output directory.")?;
-        if regular(&path).map_err(|_| INVALID)? {
-            if File::open(&path)
-                .and_then(|f| check(f, file))
-                .unwrap_or(false)
-            {
-                continue;
-            }
-            return Err("Existing file differs. Use a dedicated output folder.");
+        if have(&root, file)? {
+            continue;
         }
-        if !ranked
+        let path = target(&root, file).map_err(|_| "Unsafe output directory.")?;
+        if ranked
             .iter()
             .any(|(_, base)| transfer(&download, base, file, &path).is_ok())
         {
-            if o.magnet
-                && let (Some(hash), Some(uri)) = (&p.bt_v2_infohash, &p.magnet_uri)
-                && valid_hex(hash, 64)
-                && *uri == format!("magnet:?xt=urn:btmh:1220{hash}")
-            {
-                println!(
-                    "Open in an external client. Peers see your IP. Rerun pull to check the files.\n{uri}"
-                );
-                return Ok(());
-            }
-            if transfer(&publisher, &origin, file, &path).is_ok() {
-                continue;
-            }
-            return Err("Download incomplete or hash mismatch. Retry to resume.");
+            continue;
         }
+        if o.magnet
+            && let Some(hash) = &p.bt_v2_infohash
+            && valid_hex(hash, 64)
+            && let Some(uri) = match (&p.swarm, &p.magnet_uri) {
+                (Some(swarm), _) => Some(swarm.magnet(repo, &p.hf_commit_sha, hash)?),
+                (None, Some(uri)) if *uri == format!("magnet:?xt=urn:btmh:1220{hash}") => {
+                    Some(uri.as_str())
+                }
+                _ => None,
+            }
+        {
+            println!(
+                "Open in an external client. Peers see your IP. Rerun pull to check the files.\n{uri}"
+            );
+            return Ok(());
+        }
+        if transfer(&publisher, &origin, file, &path).is_ok() {
+            continue;
+        }
+        if !asked && p.swarm.is_some() {
+            if !io::stdin().is_terminal() {
+                return Err(
+                    "Hugging Face did not deliver. Add --torrent to download from people sharing this model. They can see your IP address.",
+                );
+            }
+            println!("Hugging Face did not deliver. Other people are sharing this model.");
+            asked = confirm("Download from them? They can see your IP address.");
+            if asked {
+                from_people(model, &root, &manifest, &files, &Network::default())?;
+                if have(&root, file)? {
+                    continue;
+                }
+            }
+        }
+        if asked
+            && let Some(swarm) = &p.swarm
+            && swarm.optional(repo, &p.hf_commit_sha, file)
+        {
+            left_out += 1;
+            continue;
+        }
+        return Err("Download incomplete or hash mismatch. Retry to resume.");
+    }
+    if left_out > 0 {
+        println!(
+            "{} is not shared and was skipped. The model works without it.",
+            weight_index::torrent::LEFT_OUT
+        );
     }
     println!(
         "Verified {} files against the pinned SHA-256 manifest.",
-        files.len()
+        files.len() - left_out
     );
+    if p.swarm.is_some() && files.len() == manifest.len() {
+        println!(
+            "Help keep it available: weight-index share {repo} --registry {}",
+            o.registry
+        );
+    }
     Ok(())
 }
 
@@ -497,6 +691,45 @@ mod tests {
         assert!(!matches("*Q4_K_M*", "model-Q8_0.gguf"));
         assert!(!matches("model", "models"));
         assert!(matches("a?c", "abc"));
+    }
+    #[test]
+    fn staging_refuses_links_planted_at_any_listed_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let victim = root.join("victim");
+        fs::write(&victim, b"keep me").unwrap();
+        let files: Vec<_> = ["part/weights", "config"]
+            .into_iter()
+            .map(|path| ManifestFile {
+                file_id: "abc".into(),
+                path: path.into(),
+                size_bytes: 7,
+                sha256: None,
+            })
+            .collect();
+        let folder = staging(&root, &files).unwrap();
+        // An unfinished file from an earlier run is fine.
+        fs::write(folder.join("config"), b"half").unwrap();
+        assert!(staging(&root, &files).is_ok());
+        let planted = folder.join("part").join("weights");
+        fs::hard_link(&victim, &planted).unwrap();
+        assert!(staging(&root, &files).is_err());
+        fs::remove_file(&planted).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            symlink(&victim, &planted).unwrap();
+            assert!(staging(&root, &files).is_err());
+            fs::remove_file(&planted).unwrap();
+            fs::remove_dir(folder.join("part")).unwrap();
+            symlink(&root, folder.join("part")).unwrap();
+            assert!(staging(&root, &files).is_err());
+            fs::remove_file(folder.join("part")).unwrap();
+            fs::remove_dir_all(&folder).unwrap();
+            symlink(&root, &folder).unwrap();
+            assert!(staging(&root, &files).is_err());
+        }
+        assert_eq!(fs::read(&victim).unwrap(), b"keep me");
     }
     #[test]
     fn resume_requires_correct_range_and_pinned_hash() {

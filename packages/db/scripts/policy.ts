@@ -60,6 +60,7 @@ for (const name of ["register","capacity"]) route("nodes/"+name,"POST","api","ha
 for (const name of ["recommend","reserve","release"]) route("assignments/"+name,"POST","assignments","handleAssignment",name);
 for (const name of ["list","withdraw"]) route("backups/"+name,"POST","backups","handleBackup",name);
 for (const name of ["report","stop"]) route("seeding/"+name,"POST","seeding","handleSeeding",name);
+route("sharing","GET","sharing","handleSharing");
 route("submit","POST","api","handleSubmit");
 route("activity","GET","profiles","handleActivity");
 route("mirrors","POST","mirrors","handleMirror");
@@ -94,12 +95,21 @@ export function checkSource(path:string,source:string) {
     throw new Error("Private projection field");
   if (/\b(?:x-forwarded-for|user-agent|remoteAddress|x-real-ip)\b|console\.(?!error\("[A-Za-z ]+"\))/.test(source))
     throw new Error("Request metadata or unsafe logging");
+  // Sharing asks a published tracker for one total. No other server code may reach out.
+  const calls=path==="packages/db/sharing.ts" ? source.replace("await fetch(page,","") : source;
   // Only the detail panel's pinned publisher link may contain an external origin.
   const networkSource=path==="apps/web/app/panels.tsx"
     ? source.replace('return "https://huggingface.co/"+pin.repo+"/resolve/"+pin.hf_commit_sha+', 'return pinnedPath+')
-    : source;
+    // The removal page may open one form on this project's own repository.
+    : path==="apps/web/app/takedown/page.tsx"
+      ? source.replace('const form = "https://github.com/LaytonGott/weight-index/issues/new?template=takedown.yml";', "")
+    // The only trackers this server may ask for a count. Adding one needs its own review.
+    : path==="packages/db/sharing.ts"
+      ? source.replace('["http://tracker.pirateface.co:6969/announce","http://tracker.pirateface.co:6969/scrape"]', "")
+        .replace('["udp://tracker.opentrackr.org:1337/announce","http://tracker.opentrackr.org:1337/scrape"]', "")
+      : source;
   if (/node:(?:fs|http|https|net|dgram|child_process)|\b(?:redirect|createReadStream|sendFile|WebSocket)\s*\(|https?:\/\//i.test(networkSource)
-    || (!client && /\bfetch\s*\(/.test(source))) throw new Error("Unexpected network or file access");
+    || (!client && /\bfetch\s*\(/.test(calls))) throw new Error("Unexpected network or file access");
 }
 
 const history = z.object({entries:z.array(z.object({idx:z.int(),when:z.int(),tag:z.string().regex(/^\d{4}_[a-z0-9_]+$/)}).passthrough()).min(1)});
@@ -157,7 +167,7 @@ export function baseCommit(env:Record<string,string|undefined>) {
 }
 
 export const securityTests=["assignments","auth","backups","bank","catalog","challenges","nodes","policy",
-  "profiles","proof","registry","swarm","verify"].map(name=>"packages/db/scripts/"+name+".test.ts")
+  "profiles","proof","registry","sharing","swarm","verify"].map(name=>"packages/db/scripts/"+name+".test.ts")
   .concat("packages/db/scripts/dashboard.browser.ts","packages/db/scripts/release.rehearsal.ts");
 
 export function checkRepo(files:Map<string,string>,previous?:Map<string,string>) {

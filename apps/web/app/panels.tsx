@@ -1,7 +1,10 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { ArrowLeft, ArrowRight, Check, ChevronRight, Copy, Download, File, Magnet, X } from "lucide-react";
+import { ArrowLeft, Check, ChevronRight, Copy, Download, File, Magnet, X } from "lucide-react";
+import { reviewedLicense, type LicenseText } from "@weight-index/db/licenses";
+import { Activity } from "./activity";
 import { CoverageRing, licenseName, risks } from "./model-ui";
 import { Publisher } from "./marks";
+import { storageGB } from "./storage";
 import { bytes, freshMagnet, manifest, readManifest, useRead, type ManifestFile, type Model } from "./registry";
 
 export function Modal({ close, children }: { close: () => void, children: ReactNode }) {
@@ -46,22 +49,32 @@ export function registryOrigin() {
     ? origin : null;
 }
 
-function Setup({ pin }: { pin?: Model }) {
+// One install command, for the visitor's own system first.
+function Install({ origin, title }: { origin: string, title: ReactNode }) {
+  const [windows, setWindows] = useState(() => navigator.userAgent.includes("Windows"));
+  return <>
+    <div className="install">
+      {title}
+      <div role="group" aria-label="Your computer">
+        <button aria-pressed={windows} onClick={() => setWindows(true)}>Windows</button>
+        <button aria-pressed={!windows} onClick={() => setWindows(false)}>Mac or Linux</button>
+      </div>
+    </div>
+    <span>{windows ? "Open the Start menu, type PowerShell, and paste this in." : "Open Terminal and paste this in. Then open a new window."}</span>
+    {windows ? <CopyValue key="windows" text={"irm " + origin + "/install.ps1 | iex"} label="PowerShell installer"/>
+      : <CopyValue key="shell" text={"curl -fsSL " + origin + "/install.sh | sh"} label="shell installer"/>}
+  </>;
+}
+
+function Setup({ space = 50 }: { space?: number }) {
   const origin = registryOrigin();
-  const minimum = pin ? (BigInt(pin.total_bytes) + 999999999n) / 1000000000n : 1n;
-  const [input, setInput] = useState(pin ? String(minimum) : "50");
-  const budget = /^[1-9][0-9]{0,6}$/.test(input) ? BigInt(input) * 1000000000n : 0n;
-  const valid = budget > 0n && budget <= BigInt(Number.MAX_SAFE_INTEGER) && (!pin || budget >= BigInt(pin.total_bytes));
+  const [input, setInput] = useState(String(space));
+  const budget = BigInt(storageGB(input)) * 1000000000n;
+  const valid = budget > 0n;
   return <>
     <p>Keep a model on your own disk. The CLI sends signed proofs without uploading your files. Seeding is optional.</p>
-    <h3>1. Set up the command line</h3>
-    <p>Review the installer first. It verifies the release checksum. Open a new terminal after installation.</p>
-    {origin && <>
-      <h4>macOS or Linux</h4>
-      <CopyValue text={"curl -fsSL "+origin+"/install.sh | sh"} label="shell installer"/>
-      <h4>Windows PowerShell</h4>
-      <CopyValue text={"Invoke-RestMethod "+origin+"/install.ps1 | Invoke-Expression"} label="PowerShell installer"/>
-    </>}
+    {origin ? <Install origin={origin} title={<h3>1. Install the tool</h3>}/> : <h3>1. Install the tool</h3>}
+    <p>Review the installer first. It verifies the release checksum.</p>
     <h3>2. Create a private key once</h3>
     <p>Skip this if you have a key. Keep a private backup. Lost keys cannot be recovered.</p>
     <CopyValue text="weight-index init" label="key command"/>
@@ -72,55 +85,68 @@ function Setup({ pin }: { pin?: Model }) {
         aria-invalid={!valid} onChange={event => setInput(event.target.value)}/> GB</label>
       {valid ? <CopyValue key={String(budget)} label="registration command"
         text={"weight-index register --registry " + origin + " --bytes " + budget}/> :
-        <p role="alert">{minimum > 9007199n ? "This revision exceeds the per-node storage limit." : "Enter a whole number from " + minimum + " to 9,007,199 GB."}</p>}
-      {!pin && <>
-        <h3>4. Find a model that fits</h3>
-        <CopyValue text={"weight-index recommend --registry " + origin} label="recommendation command"/>
-        <p>Check the publisher terms and obtain the exact revision independently. Open that model in the registry and choose Verify a copy.</p>
-        <details className="more">
-          <summary>Optional public profile<ChevronRight size={16}/></summary>
-          <p>Your profile starts private. Publishing links future verified backups, model names and UTC dates to a random ID. Hiding it removes the feed entries. Others may have saved them.</p>
-          <h4>Publish profile</h4>
-          <CopyValue text={"weight-index profile publish --registry " + origin} label="publish command"/>
-          <h4>Hide profile</h4>
-          <CopyValue text={"weight-index profile hide --registry " + origin} label="hide command"/>
-        </details>
-      </>}
+        <p role="alert">Enter a whole number from 1 to 9,007,199 GB.</p>}
+      <h3>4. Find a model that fits</h3>
+      <CopyValue text={"weight-index recommend --registry " + origin} label="recommendation command"/>
+      <p>Check the publisher terms and obtain the exact revision independently. Open the model in the registry for verification steps.</p>
+      <details className="more">
+        <summary>Optional public profile<ChevronRight size={16}/></summary>
+        <p>Your profile starts private. Publishing links future verified backups, model names and UTC dates to a random ID. Hiding it removes the feed entries. Others may have saved them.</p>
+        <h4>Publish profile</h4>
+        <CopyValue text={"weight-index profile publish --registry " + origin} label="publish command"/>
+        <h4>Hide profile</h4>
+        <CopyValue text={"weight-index profile hide --registry " + origin} label="hide command"/>
+      </details>
     </> : <p>Open the registry over HTTPS to register.</p>}
   </>;
 }
 
-export function Guide({ join }: { join: boolean }) {
-  const [setup, setSetup] = useState(join);
-  const title = useRef<HTMLHeadingElement>(null);
-  function switchGuide(next: boolean) {
-    setSetup(next);
-    title.current?.focus({preventScroll:true});
-    title.current?.closest(".panel-body")?.scrollTo(0,0);
-  }
+// Command line setup, opened from the storage page.
+export function SetupGuide({ space }: { space?: number }) {
   return <>
-    {!join && setup && <button className="help" onClick={() => switchGuide(false)}><ArrowLeft size={15}/>How it works</button>}
-    <h2 id="panel-title" tabIndex={-1} ref={title}>{setup ? "Contribute storage" : "How it works"}</h2>
-    {setup ? <Setup/> : <>
-      <p>Volunteers keep model files on their own disks. The registry tracks each revision and checks who still has a copy.</p>
-      <h3>Which models need help?</h3>
-      <dl className="legend">
-        <dt className="critical">Critical</dt><dd>No verified backups</dd>
-        <dt className="at_risk">At risk</dt><dd>One or two verified backups</dd>
-        <dt className="healthy">Healthy</dt><dd>Three or more verified backups</dd>
-      </dl>
-      <h3>What counts as a backup?</h3>
-      <p>The command line tool checks every file against its SHA-256. A key counts once it passes a random spot check on every nonempty file within 30 days.</p>
-      <p>The headline counts models with at least one verified copy. Verified storage counts the revision size once per verified key. Keys may share a disk, and samples cannot prove every byte is intact.</p>
-      <h3>Can I get files here?</h3>
-      <p>The registry hosts no model files. For eligible revisions, verified contributors can report seeding through an external client. Each report lasts one hour and does not guarantee availability.</p>
-      <button className="action" onClick={() => switchGuide(true)}>Contribute storage<ArrowRight size={16}/></button>
-    </>}
+    <h2 id="panel-title" tabIndex={-1}>Set up the CLI</h2>
+    <Setup space={space}/>
   </>;
 }
 
-function Retrieval({ pin }: { pin: Model }) {
-  const [status, setStatus] = useState<"idle" | "pending" | "revoked" | "copied" | "error">("idle");
+export function Guide() {
+  const [activity, setActivity] = useState(false);
+  const shown = useRef(activity);
+  useEffect(() => {
+    // Switching views removes the focused button, so move focus to the new title.
+    if (shown.current === activity) return;
+    shown.current = activity;
+    const title = document.getElementById("panel-title");
+    title?.focus({ preventScroll: true });
+    title?.closest(".panel-body")?.scrollTo(0, 0);
+  }, [activity]);
+  if (activity) return <>
+    <button className="help" onClick={() => setActivity(false)}><ArrowLeft size={15}/>How it works</button>
+    <Activity/>
+  </>;
+  return <>
+    <h2 id="panel-title" tabIndex={-1}>How it works</h2>
+    <ol className="steps">
+      <li><strong>Pick a model</strong><span>Each one needs three copies.</span></li>
+      <li><strong>Keep it on your drive</strong><span>We never upload your files.</span></li>
+      <li><strong>We check your copy</strong><span>Renew it every 30 days.</span></li>
+    </ol>
+    <a className="action" href="/contribute">Find a model to keep</a>
+    <details className="more">
+      <summary>More<ChevronRight size={16}/></summary>
+      <div className="guide-links">
+        <a href="/submit">Add a model</a>
+        <button onClick={() => setActivity(true)}>Recent activity</button>
+        <a href="/catalog.jsonl" download>Download catalog</a>
+        <a href="/agent-setup.txt">Agent guide</a>
+        <a href="/takedown">Request a removal</a>
+      </div>
+    </details>
+  </>;
+}
+
+function Retrieval({ pin, open = false, agree }: { pin: Model, open?: boolean, agree?: "download" | "share" }) {
+  const [status, setStatus] = useState<"idle" | "pending" | "revoked" | "copied" | "opened" | "error">("idle");
   const pending = useRef<AbortController | null>(null);
   useEffect(() => () => pending.current?.abort(), []);
   async function copy() {
@@ -146,18 +172,39 @@ function Retrieval({ pin }: { pin: Model }) {
       setStatus(current => current === "revoked" ? current : "error");
     } finally { pending.current = null; }
   }
+  // Hand a fresh link to the visitor's own torrent app. Nothing downloads in the browser.
+  async function launch() {
+    if (pending.current) return;
+    const controller = new AbortController();
+    pending.current = controller;
+    setStatus("pending");
+    try {
+      const magnet = await freshMagnet(pin, controller.signal);
+      controller.signal.throwIfAborted();
+      if (magnet) location.assign(magnet);
+      setStatus(magnet ? "opened" : "revoked");
+    } catch { setStatus("error"); }
+    finally { pending.current = null; }
+  }
+  const said = <span role="status">
+    {status === "copied" && (open ? "Link copied" : "Magnet copied")}
+    {status === "opened" && "Nothing opened? Install a torrent app first, or copy the link into yours."}
+    {status === "pending" && "Checking permission..."}
+    {status === "error" && (open ? "That did not work. Try again." : "Could not copy. Check permission and try again.")}
+  </span>;
+  if (pin.seeders === undefined || status === "revoked") return <section className="retrieval">
+    <p role="status">No BitTorrent magnet available.</p>
+  </section>;
+  if (open) return <section className="retrieval open">
+    <button className="action" onClick={launch} disabled={status === "pending"}><Magnet size={16}/>{agree ? "Agree and " + agree : "Open in torrent app"}</button>
+    <button className="secondary" onClick={copy} disabled={status === "pending"}><Copy size={16}/>{agree ? "Agree and copy link" : "Copy link"}</button>
+    {said}
+  </section>;
   return <section className="retrieval">
-    {pin.seeders === undefined || status === "revoked"
-      ? <p role="status">No BitTorrent magnet available.</p>
-      : <>
-        <p><span className="mono">{pin.seeders}</span> active {pin.seeders === 1 ? "seeder" : "seeders"} reported. Reachability is unconfirmed. Check the publisher terms. Using a public DHT reveals your network address to peers.</p>
-        <button className="secondary" onClick={copy} disabled={status === "pending"}><Magnet size={16}/>Copy magnet</button>
-        <span role="status">
-          {status === "copied" && "Magnet copied"}
-          {status === "pending" && "Checking permission..."}
-          {status === "error" && "Could not copy. Check permission and try again."}
-        </span>
-      </>}
+    {pin.shared ? <p>People share this model over BitTorrent. They can see your IP address.</p> :
+    <p><span className="mono">{pin.seeders}</span> active {pin.seeders === 1 ? "seeder" : "seeders"} reported. Reachability is unconfirmed. Check the publisher terms. Using a public DHT reveals your network address to peers.</p>}
+    <button className="secondary" onClick={copy} disabled={status === "pending"}><Magnet size={16}/>Copy magnet</button>
+    {said}
   </section>;
 }
 
@@ -223,13 +270,18 @@ function Revision({ pin }: { pin: Model }) {
   </details>;
 }
 
-export function Details({ pin }: { pin: Model }) {
+function useBudget(pin: Model, spaceGB = 0) {
+  const minimum = (BigInt(pin.total_bytes) + 999999999n) / 1000000000n;
+  const [space, setSpace] = useState(String(BigInt(spaceGB) >= minimum ? spaceGB : minimum));
+  const budget = BigInt(storageGB(space));
+  return { space, setSpace, minimum, budget, valid: budget > 0n && budget >= minimum };
+}
+
+export function Details({ pin, spaceGB }: { pin: Model, spaceGB?: number }) {
   const origin = registryOrigin();
   const copies = pin.verified_backup_count;
   const needed = 3 - copies;
-  const minimum=(BigInt(pin.total_bytes)+999999999n)/1000000000n;
-  const [space,setSpace]=useState(String(minimum));
-  const budget=/^[1-9]\d{0,6}$/.test(space)?BigInt(space):0n;
+  const { space, setSpace, minimum, budget, valid } = useBudget(pin, spaceGB);
   const folder="./model-"+pin.id;
   const pull="weight-index pull "+pin.repo+" --registry "+origin+" --out "+folder;
   const verify="weight-index verify --registry "+origin+" --snapshot "+pin.id+" --root "+folder;
@@ -239,7 +291,7 @@ export function Details({ pin }: { pin: Model }) {
       <Publisher repo={pin.repo}/>
       <div>
         <h2 tabIndex={-1} id="panel-title"><bdi>{pin.title}</bdi></h2>
-        <p><bdi>{pin.publisher}</bdi> &middot; {bytes(pin.total_bytes)} &middot; {licenseName(pin.license_name)}</p>
+        <p><bdi>{pin.publisher}</bdi> &middot; {bytes(pin.total_bytes)} &middot; {licenseName(pin)}</p>
       </div>
     </div>
     <div>
@@ -263,7 +315,8 @@ export function Details({ pin }: { pin: Model }) {
           {pin.mirrors.map(base=><CopyValue key={base} label="mirror URL" text={base}/>)}</> :
           <p>No verified HTTPS mirrors yet. Pull uses the pinned Hugging Face revision.</p>}
         <Retrieval pin={pin}/>
-      </> : <strong className="private-copy">Verification only. Direct mirrors disabled by model license.</strong>}
+      </> : <strong className="private-copy">{pin.terms && pin.shared ? "This model has license terms. Use Download on its page." :
+        "Verification only. Direct mirrors disabled by model license."}</strong>}
       {pin.eligible && <>
       <h3>Download from Hugging Face</h3>
       <p>Check the license and request access if needed. Use the Hugging Face CLI for publisher downloads.</p>
@@ -277,8 +330,8 @@ export function Details({ pin }: { pin: Model }) {
         !origin ? <p>Use HTTPS for CLI instructions.</p> : <>
         <p>Keep the downloaded folder read-only. New contributors run all three commands once. Already registered? Run only the last line.</p>
         <label className="budget">Available space <input inputMode="numeric" value={space} maxLength={7}
-          aria-invalid={budget<minimum||budget>9007199n} onChange={e=>setSpace(e.target.value)}/> GB</label>
-        {budget>=minimum && budget<=9007199n ?
+          aria-invalid={!valid} onChange={e=>setSpace(e.target.value)}/> GB</label>
+        {valid ?
           <CopyValue label="verification commands" text={["weight-index init",register,verify].join("\n")}/> :
           <p role="alert">Enter a whole number from {String(minimum)} to 9,007,199 GB.</p>}
         <p>After the checks pass, refresh the registry to see the count. Keep your private key safe and renew proofs within 30 days.</p>
@@ -291,40 +344,118 @@ export function Details({ pin }: { pin: Model }) {
   </>;
 }
 
-// The short path: install, set up once, then one use command. Everything else sits behind "All steps and files".
-export function KeepCopy({ pin, more }: { pin: Model, more: () => void }) {
-  const origin = registryOrigin();
-  const minimum = (BigInt(pin.total_bytes) + 999999999n) / 1000000000n;
-  const [space, setSpace] = useState(String(minimum));
-  const budget = /^[1-9]\d{0,6}$/.test(space) ? BigInt(space) : 0n;
-  const valid = budget >= minimum && budget <= 9007199n;
-  return <>
-    <div className="model-title">
-      <Publisher repo={pin.repo}/>
-      <div>
-        <h2 tabIndex={-1} id="panel-title">Keep a copy</h2>
-        <p><bdi>{pin.title}</bdi> &middot; {bytes(pin.total_bytes)}</p>
+const addressNotice = "Other people, public trackers and a public lookup network can see your IP address.";
+
+function TorrentApp() {
+  return <li>
+    <strong>Get a torrent app</strong>
+    <span>Skip this if you have one. A free one is qBittorrent, from qbittorrent.org.</span>
+  </li>;
+}
+
+// The terms this model really contains: undefined while loading, null if we do not know the text.
+function useTerms(pin: Model) {
+  const [terms, setTerms] = useState<LicenseText | null>();
+  useEffect(() => {
+    if (!pin.terms) return;
+    const controller = new AbortController();
+    readManifest(pin, controller.signal).then(files => setTerms(reviewedLicense(pin.license_name, files) ?? null),
+      () => { if (!controller.signal.aborted) setTerms(null); });
+    return () => controller.abort();
+  }, [pin]);
+  return terms;
+}
+
+// Opens the model in the visitor's own app. With terms, the button is the agreement, so it never
+// shows without them. Nobody signs in and we never learn or store who agreed.
+function OpenStep({ pin, action, children }: { pin: Model, action: "download" | "share", children: ReactNode }) {
+  const terms = useTerms(pin);
+  return <li>
+    <strong>{pin.terms ? "Agree and open the model in it" : "Open the model in it"}</strong>
+    <span>{children}</span>
+    <span className="notice">{addressNotice}</span>
+    {!pin.terms ? <Retrieval pin={pin} open/> : terms === undefined ? <span role="status">Loading the license...</span> :
+      !terms ? <span role="alert">Could not load the license. Close this and try again.</span> : <>
+      <div className="terms">
+        <strong>{terms.title}</strong>
+        <p>Free to use, change and share.</p>
+        {terms.limits.map(limit => <p key={limit}>{limit}</p>)}
+        <a href={terms.copy} target="_blank" rel="noreferrer">Read the full license</a>
       </div>
-    </div>
-    <p>Store it on your own drive. Your files never leave your computer. The registry only checks that you still have them.</p>
-    {!origin ? <p>Open the registry over HTTPS to get the commands.</p> : <>
-      <h3>1. Install the tool</h3>
-      <h4>macOS or Linux</h4>
-      <CopyValue text={"curl -fsSL " + origin + "/install.sh | sh"} label="shell installer"/>
-      <h4>Windows PowerShell</h4>
-      <CopyValue text={"Invoke-RestMethod " + origin + "/install.ps1 | Invoke-Expression"} label="PowerShell installer"/>
-      <h3>2. Set up once</h3>
-      <p>Makes your private key and says how much space you offer. Already set up? Skip this.</p>
-      <label className="budget">Space to offer <input inputMode="numeric" value={space} maxLength={7}
-        aria-invalid={!valid} onChange={e => setSpace(e.target.value)}/> GB</label>
-      {valid ? <CopyValue label="setup commands"
-        text={"weight-index init\nweight-index register --registry " + origin + " --bytes " + budget * 1000000000n}/> :
-        <p role="alert">{minimum > 9007199n ? "This model is larger than one node can offer." : "Enter a whole number from " + minimum + " to 9,007,199 GB."}</p>}
-      <h3>3. Keep this model</h3>
-      <p>Checks your space, then shows the download and the check that makes your copy count.</p>
-      <CopyValue label="keep command" text={"weight-index use " + pin.repo + " --registry " + origin}/>
-      {(pin.files_missing_sha256 > 0 || !pin.bank_ready) &&
-        <p role="status">Your copy will not count yet. The registry is still waiting for checksums or new checks for this model.</p>}
+      <Retrieval pin={pin} open agree={action}/>
+    </>}
+  </li>;
+}
+
+// Get the files from people who have them, or from Hugging Face while it still does.
+export function GetModel({ pin, files }: { pin: Model, files: () => void }) {
+  const origin = registryOrigin();
+  return <>
+    <h2 tabIndex={-1} id="panel-title">Download</h2>
+    <p className="about">Get <bdi>{pin.title}</bdi> ({bytes(pin.total_bytes)}) from people who have it. Your torrent app checks every piece.</p>
+    <ol className="steps commands">
+      <TorrentApp/>
+      <OpenStep pin={pin} action="download">The app also shares the model until you remove it there.</OpenStep>
+    </ol>
+    {/* The released tool only downloads models without extra terms. */}
+    {pin.eligible && <details className="more other">
+      <summary>Get it from Hugging Face instead<ChevronRight size={16}/></summary>
+      {!origin ? <p>Open this page over HTTPS to get the commands.</p> : <ol className="steps commands">
+        <li><Install origin={origin} title={<strong>Install the tool</strong>}/></li>
+        <li>
+          <strong>Download the model</strong>
+          <span>Every file is checked. Nothing is shared.</span>
+          <CopyValue label="download command" text={"weight-index pull " + pin.repo + " --registry " + origin}/>
+        </li>
+      </ol>}
+      <button className="secondary" onClick={files}>Pick single files <ChevronRight size={15} aria-hidden="true"/></button>
+    </details>}
+  </>;
+}
+
+// Sharing happens only in the visitor's own torrent app, after they open the link.
+export function ShareModel({ pin }: { pin: Model }) {
+  return <>
+    <h2 tabIndex={-1} id="panel-title">Share</h2>
+    <p className="about">Let other people download <bdi>{pin.title}</bdi> from your computer. Nothing is shared until you open the link.</p>
+    <ol className="steps commands">
+      <TorrentApp/>
+      <OpenStep pin={pin} action="share">Already have the files? Put them in a folder named <b>{pin.folder}</b> and save to the folder above it.</OpenStep>
+      <li>
+        <strong>Leave the app running</strong>
+        <span>You share while it runs. To stop, remove the model from the app.</span>
+      </li>
+    </ol>
+  </>;
+}
+
+// The short path: install, set up once, then one use command. Everything else sits behind "All steps and files".
+export function KeepCopy({ pin, more, spaceGB }: { pin: Model, more: () => void, spaceGB?: number }) {
+  const origin = registryOrigin();
+  const { space, setSpace, minimum, budget, valid } = useBudget(pin, spaceGB);
+  return <>
+    <h2 tabIndex={-1} id="panel-title">Keep a copy</h2>
+    <p className="about">Follow these steps to put <bdi>{pin.title}</bdi> on your drive.</p>
+    {!origin ? <p>Open this page over HTTPS to get the commands.</p> : <>
+      <ol className="steps commands">
+        <li><Install origin={origin} title={<strong>Install the tool</strong>}/></li>
+        <li>
+          <strong>Set up once</strong>
+          <span>Creates your private key. Skip this if you have one.</span>
+          <label className="budget">Space to offer <input inputMode="numeric" value={space} maxLength={7}
+            aria-invalid={!valid} onChange={e => setSpace(e.target.value)}/> GB</label>
+          {valid ? <CopyValue label="setup commands"
+            text={"weight-index init\nweight-index register --registry " + origin + " --bytes " + budget * 1000000000n}/> :
+            <p role="alert">{minimum > 9007199n ? "This model is larger than one node can offer." : "Enter a whole number from " + minimum + " to 9,007,199 GB."}</p>}
+        </li>
+        {pin.bank_ready && !pin.files_missing_sha256 && <li>
+          <strong>Get the model</strong>
+          <span>Gives you two last commands: download it, then check it.</span>
+          <CopyValue label="keep command" text={"weight-index use " + pin.repo + " --registry " + origin}/>
+        </li>}
+      </ol>
+      {(!pin.bank_ready || !!pin.files_missing_sha256) &&
+        <p role="status">Your copy will not count yet. We are waiting for checksums or new checks.</p>}
     </>}
     <button className="secondary" onClick={more}>All steps and files <ChevronRight size={15} aria-hidden="true"/></button>
   </>;

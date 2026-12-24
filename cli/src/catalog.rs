@@ -68,7 +68,7 @@ impl TryFrom<Page> for Manifest {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ManifestFile {
     #[serde(deserialize_with = "file_id")]

@@ -2,7 +2,23 @@ import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, RefreshCw, ShieldCheck } from "lucide-react";
 import { z } from "zod";
 import { Publisher } from "./marks";
-import { useRead } from "./registry";
+import { bytes, stats, useRead } from "./registry";
+
+const clock = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit", timeZoneName: "short" });
+
+function Network({ version }: { version: number }) {
+  const result = useRead("/api/stats", stats, version, true);
+  const data = result?.data;
+  if (!data) return result ? <p>Network totals unavailable.</p> : null;
+  return <div className="network">
+    <ul aria-label="Network totals">
+      <li><strong>{data.verified_backups.toLocaleString("en-US")}</strong> verified {data.verified_backups === 1 ? "backup" : "backups"}</li>
+      <li><strong>{bytes(data.verified_bytes)}</strong> verified storage</li>
+      <li title="Reports in the last hour"><strong>{data.active_seeders.toLocaleString("en-US")}</strong> active {data.active_seeders === 1 ? "seeder" : "seeders"}</li>
+    </ul>
+    <time dateTime={data.generated_at}>Last sync {clock.format(new Date(data.generated_at))}</time>
+  </div>;
+}
 
 const activity = z.strictObject({
   events: z.array(z.strictObject({
@@ -21,9 +37,13 @@ function Events({ profile, select }: { profile?: string, select: (id: string) =>
     return () => clearInterval(timer);
   }, []);
   return <>
-    <button className="help" aria-disabled={!result || result.refreshing} onClick={() => result && !result.refreshing && setVersion(n => n+1)}>
-      <RefreshCw size={14}/>Refresh activity
-    </button>
+    <div className="activity-tools">
+      {!profile && <Network version={version}/>}
+      <button className="help" aria-label="Refresh activity" aria-disabled={!result || result.refreshing}
+        onClick={() => result && !result.refreshing && setVersion(n => n+1)}>
+        <RefreshCw size={14} aria-hidden="true"/>Refresh
+      </button>
+    </div>
     {!result ? <p role="status">Checking public proofs...</p> :
       !events || (profile && events.some(e => e.profile_id !== profile)) ?
         <p role="alert">Could not load activity. Try refreshing.</p> :
@@ -56,7 +76,7 @@ export function Activity() {
   return <>
     <h2 id="panel-title" ref={title} tabIndex={-1}>{profile ? "Contributor profile" : "Recent activity"}</h2>
     {profile && <button className="help" onClick={() => select()}><ArrowLeft size={16}/>All activity</button>}
-    <p>Only contributors who opt in appear here. Showing up to 20 current backups, with dates in UTC. Updates every 30 seconds.</p>
+    <p>{!profile && "Totals include private backups. "}The feed shows up to 20 opt-in proofs, dated in UTC. Updates every 30 seconds.</p>
     {visible && <Events key={profile ?? "feed"} profile={profile} select={select}/>}
   </>;
 }

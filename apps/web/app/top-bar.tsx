@@ -1,34 +1,28 @@
-import type { RefObject } from "react";
-import { HardDrive, Search, X } from "lucide-react";
+import { useState } from "react";
+import { Guide, Modal } from "./panels";
 
-export type Panel = "guide" | "join" | "activity";
+// Three stacked squares: every model needs three copies.
+function Logo() {
+  return <svg width="30" height="30" viewBox="0 0 24 24" aria-hidden="true">
+    <mask id="logo-back"><path fill="#fff" d="M0 0h24v24H0z"/><rect x="3.4" y="3.4" width="17.2" height="17.2" rx="5.6"/></mask>
+    <mask id="logo-middle"><path fill="#fff" d="M0 0h24v24H0z"/><rect x="7.4" y="7.4" width="17.2" height="17.2" rx="5.6"/></mask>
+    <rect x="1" y="1" width="14" height="14" rx="4" fill="#8079ea" mask="url(#logo-back)"/>
+    <rect x="5" y="5" width="14" height="14" rx="4" fill="#4f86f0" mask="url(#logo-middle)"/>
+    <rect x="9" y="9" width="14" height="14" rx="4" fill="#1a5fd0"/>
+  </svg>;
+}
 
-// The floating bar shared by the list and every model page.
-export function TopBar({ input, setInput, search, show, nav = true, submit }: {
-  input: string, setInput: (value: string) => void, search: RefObject<HTMLInputElement | null>,
-  show: (panel: Panel) => void, nav?: boolean, submit?: () => void,
-}) {
-  return <header className="top"><div className="wrap">
-    <a href="/" className="brand">
-      <svg width="34" height="24" viewBox="0 0 34 24" aria-hidden="true">
-        <path d="M4 6 10 18 17 6 24 18 30 6" fill="none" stroke="currentColor" strokeWidth="3"/>
-        {[4,10,17,24,30].map((x,i) => <circle key={x} cx={x} cy={i%2 ? 18 : 6} r="3.8" fill="currentColor"/>)}
-      </svg>weight-index</a>
-    {nav && <nav aria-label="Registry navigation">
-      <a href="#registry" aria-current="page">Models</a>
-      <button aria-label="Recent activity" onClick={() => show("activity")}>Activity</button>
-      <button onClick={() => show("guide")}>Docs</button>
-    </nav>}
-    <div className="search"><Search size={16} aria-hidden="true"/><input ref={search} aria-label="Search models" aria-keyshortcuts="/"
-      placeholder="Search or paste a Hugging Face link" maxLength={160} value={input} onChange={e => setInput(e.target.value)}
-      onKeyDown={e => { if (e.key === "Enter" && submit) submit(); }}/>
-      {input ? <button onClick={() => { setInput(""); search.current?.focus(); }} aria-label="Clear search"><X size={16}/></button>
-        : <kbd aria-hidden="true">/</kbd>}
-    </div>
-    <button className="node" aria-label="Your node" onClick={() => show("join")}>
-      <span className="node-mark"><HardDrive size={16} aria-hidden="true"/></span>
-      <span><strong>Your node</strong><small>Not set up</small></span>
-      <i aria-hidden="true"/>
-    </button>
-  </div></header>;
+// The header shared by every page. It owns the How it works panel.
+export function TopBar({ current }: { current?: "submit" }) {
+  const [open, setOpen] = useState(false);
+  return <>
+    <header className="top"><div className="wrap">
+      <a href="/" className="brand"><Logo/>Modelkeep</a>
+      <nav aria-label="Main navigation">
+        <button onClick={() => setOpen(true)}>How it works</button>
+        <a href="/submit" aria-current={current === "submit" ? "page" : undefined}>Add a model</a>
+      </nav>
+    </div></header>
+    {open && <Modal close={() => setOpen(false)}><Guide/></Modal>}
+  </>;
 }

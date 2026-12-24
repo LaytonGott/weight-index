@@ -35,7 +35,7 @@ const catalog = sql`
     m.license_type,m.license_name,s.id AS snapshot_id,s.hf_commit_sha,s.sealed_at,
     s.license_type AS snapshot_license,coalesce(s.license_name,case when not m.redistribution_allowed then m.license_name end) AS snapshot_name,s.origin_country AS snapshot_country,
     (m.redistribution_allowed AND s.license_type=m.license_type AND s.license_name IS NOT DISTINCT FROM m.license_name) AS allowed,
-    m.bt_v2_infohash,coalesce(live.active_seeders,0) AS active_seeders,
+    m.bt_v2_infohash,m.bt_v1_infohash,m.bt_piece_length,m.bt_trackers,m.bt_layout,coalesce(live.active_seeders,0) AS active_seeders,
     v.verified_backup_count::int AS copies,
     CASE WHEN v.verified_backup_count=0 THEN 'critical'
          WHEN v.verified_backup_count<3 THEN 'at_risk' ELSE 'healthy' END AS risk,
@@ -59,7 +59,8 @@ const modelRow = z.object({
   origin_country:z.string().nullable(), license_type:license, license_name:z.string().nullable(),
   snapshot_id:z.uuid(), hf_commit_sha:z.string(), sealed_at:timestamp,
   snapshot_license:license, snapshot_name:z.string().nullable(), snapshot_country:z.string().nullable(),
-  allowed:z.boolean(), bt_v2_infohash:z.string().nullable(), active_seeders:z.int().nonnegative(),
+  allowed:z.boolean(), bt_v2_infohash:z.string().nullable(), bt_v1_infohash:z.string().nullable(),
+  bt_piece_length:z.int().nullable(), bt_trackers:z.array(z.string()).nullable(), bt_layout:z.string().nullable(), active_seeders:z.int().nonnegative(),
   copies:z.int().nonnegative(), risk:z.enum(["critical","at_risk","healthy"]),
   mirrors:z.array(z.string()), files:z.int(), bytes:z.string().regex(/^[0-9]+$/), missing:z.int(), bank_ready:z.boolean(),
 });
@@ -80,7 +81,8 @@ async function listModels(db: NodePgDatabase, p: z.output<typeof filters>,id?:st
     const retrieval = publicRetrieval({
       id:r.id, redistributionAllowed:r.allowed, currentHfCommitSha:r.hf_commit_sha,
       licenseName:r.license_name, licenseType:r.license_type,
-      btV2Infohash:r.bt_v2_infohash,
+      hfRepoId:r.hf_repo_id, btV2Infohash:r.bt_v2_infohash, btV1Infohash:r.bt_v1_infohash,
+      btPieceLength:r.bt_piece_length, btTrackers:r.bt_trackers, btLayout:r.bt_layout,
     }, {
       modelId:r.id, hfCommitSha:r.hf_commit_sha, sealedAt:r.sealed_at,
       licenseName:r.snapshot_name, licenseType:r.snapshot_license,

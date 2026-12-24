@@ -1,1 +1,3 @@
 * text=auto eol=lf
+# License copies are checked byte for byte.
+apps/web/public/licenses/* -text

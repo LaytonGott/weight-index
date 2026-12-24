@@ -458,7 +458,7 @@ fn needs_care(raw: &str) -> bool {
         .any(|c| c.is_control() || matches!(c, '"' | '$' | '`' | '!' | '%'))
 }
 
-fn confirm(question: &str) -> bool {
+pub fn confirm(question: &str) -> bool {
     print!("{question} (y/N) ");
     let _ = std::io::stdout().flush();
     let mut line = String::new();
